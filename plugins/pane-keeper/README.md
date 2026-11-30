@@ -31,7 +31,10 @@ always has. The exceptions are a thread link clicked in a chat and a draft from
   re-clicks the same link with Cmd held, so a link to a message (`#msg=`) still lands on it.
   Cmd, Ctrl, Shift and Alt clicks, the compact layout, and links outside the conversation (the
   sidebar, pane headers, plugin pages) are bb's. Set `threadLinks` to `false` to keep bb's
-  plain click.
+  plain click. Since 0.4.1 a chat shown inside a plugin's own page, such as
+  [Switchboard](../switchboard/)'s slide, is left alone too, so the plugin decides where its
+  links go. Before that, Pane Keeper took the click first and Switchboard's links opened in a
+  new pane instead of the slide.
 - **Notification clicks** from Notifications Pro (OS toasts and the in-app centre) open the
   thread with bb's split rules (`useBbNavigate().toThread(id, { split: true })`). This needs a small
   hook in Notifications Pro, which fires `pane-keeper:open-thread` on `window` before it

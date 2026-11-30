@@ -369,3 +369,10 @@ window.
 - Ask the desk's box says "It didn't send": the send was refused (the message is in the error);
   the text and files stay in the box. A file with a red border didn't upload: hover it for why,
   then remove it to send.
+- A thread link in the slide opens in a new pane instead, in a window 768px or wider: Pane
+  Keeper 0.4.0 catches plain clicks on thread links in any chat on `window`, before the slide's
+  listener, then re-clicks the link with Cmd held, which Switchboard leaves to bb. Pane Keeper
+  0.4.1 leaves a chat inside a plugin's page (`[data-bb-plugin-root]`) alone
+  (`bb plugin update pane-keeper`). Threads card rows are buttons, which Pane Keeper never
+  touched. To test it, click with real mouse events (CDP `Input.dispatchMouseEvent`): a
+  synthetic `.click()` isn't trusted, and Pane Keeper ignores those.

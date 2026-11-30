@@ -91,7 +91,7 @@ export default function paneKeeper(bb: BbPluginApi): void {
       type: "boolean",
       label: "A plain click on a thread link in a chat opens beside it",
       description:
-        "A plain click on a thread chip (an @thread mention) or a thread link in a conversation opens that thread beside the pane it's in, or focuses the pane already showing it, as bb's Cmd-click does. One pane included; not in the compact layout. Cmd, Ctrl, Shift and Alt clicks are bb's. Off: a plain click opens over the pane, as in bb.",
+        "A plain click on a thread chip (an @thread mention) or a thread link in a conversation opens that thread beside the pane it's in, or focuses the pane already showing it, as bb's Cmd-click does. One pane included; not in the compact layout, and not in a chat shown inside a plugin's own page (such as Switchboard's slide), which handles its own links. Cmd, Ctrl, Shift and Alt clicks are bb's. Off: a plain click opens over the pane, as in bb.",
       default: true,
     },
   });

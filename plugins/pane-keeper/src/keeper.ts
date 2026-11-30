@@ -334,6 +334,11 @@ export function onNewThreadButtonClick(event: MouseEvent): void {
 // mention, or a plain link to a thread. Only the timeline, so the sidebar,
 // pane headers and plugin pages keep bb's clicks.
 const CONVERSATION = "[data-timeline-items]";
+// A plugin's own page or panel. A plugin that shows a chat inside its page
+// (Switchboard's slide embeds bb's chat, timeline and all) handles that
+// chat's links itself, and Pane Keeper catches clicks on `window` before the
+// page can, so a chat inside a plugin is left alone too.
+const PLUGIN_ROOT = "[data-bb-plugin-root]";
 
 function threadLink(
   target: EventTarget | null,
@@ -342,6 +347,7 @@ function threadLink(
   const link = target.closest("a[href]");
   if (!(link instanceof HTMLAnchorElement)) return null;
   if (link.closest(CONVERSATION) === null) return null;
+  if (link.closest(PLUGIN_ROOT) !== null) return null;
   const opensElsewhere = link.getAttribute("target");
   if (opensElsewhere !== null && opensElsewhere !== "" && opensElsewhere !== "_self") {
     return null;

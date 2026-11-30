@@ -129,7 +129,9 @@ A link to another thread in that chat opens the linked thread in the slide too, 
 taking the window off Switchboard, and so does a row of a Threads card (the live status card an
 agent puts in a reply, such as the front desk's when it routes something). ← then reads "Back to <the chat you came from>" and steps back
 one chat at a time, then to the list; Escape still goes straight to the list. Cmd-click a link
-to open it the way bb does. `threadLinksInSlide` turns this off.
+to open it the way bb does. `threadLinksInSlide` turns this off. If you use
+[Pane Keeper](../pane-keeper/), you'll need 0.4.1 or later: 0.4.0 caught the click first in a
+window 768px or wider and opened the thread in a new pane.
 
 A link to a file in the chat's workspace opens the file in the side panel, as it does in a
 thread's own view. The link can be relative (`current-projects/notes.md`), an absolute path

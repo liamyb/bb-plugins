@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-pane-keeper",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Cmd+N, the sidebar's New thread button, thread links in a chat, notification clicks and drafts handed in from outside bb open beside the pane you're in, instead of over it.",
