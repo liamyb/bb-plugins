@@ -49,12 +49,17 @@ turns and spends no tokens. The chat it opens is bb's own and sends only what th
   the map until the panel closes. × or Escape closes the chat; from the composer bb takes the first
   Escape (it leaves the box) and the second closes. Modified clicks on links are left to bb.
 - **Read state:** opening a chat calls `threads.markRead` when the thread is unread, as going to
-  the thread does; so does leaving it (Back, Escape, another thread). It changes bb's read state
-  and nothing of Switchboard's, so Switchboard treats the thread as one opened in bb's own view:
-  no longer unread, and not held under Still with you (a hold is for a thread opened from
-  Switchboard).
+  the thread does; so does leaving it (Back, Escape, another thread).
+- **Still with you (since 0.2.1, with Switchboard 0.2.12 or later):** just before each of those,
+  Orbit fires `switchboard:thread-opened` on `window` with `{ threadId, source: "orbit" }`
+  (`OPENED_EVENT` in `src/chat.ts`). Switchboard's overlay, in the same window, treats the thread
+  as one opened from its Waiting view: an Update, or Asking you for anything but bb's own pending
+  question, is held under Still with you until the user replies in it or dismisses it; FYI and
+  Working aren't. Switchboard only acts within 1.5s of a click or key press in that window.
+  Without Switchboard, or with an older one, nothing listens, and the thread just counts as read.
+  `chat.test.ts` fails if the event's name or shape stops matching Switchboard's source.
 - **Only the user moves the chat.** No event, hand-off or `bb thread open` opens, swaps or closes
-  it. It survives bb rebuilding the page (the window crossing 768px): a new page takes the chat of
+  it; turning `chatInOrbit` off closes an open one. It survives bb rebuilding the page (the window crossing 768px): a new page takes the chat of
   a page still on screen, or one that went within 5 seconds.
 - **Why the map is still:** nothing is working or asking, or `motion` is off, or the system's
   Reduce motion is on. It still updates.

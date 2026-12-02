@@ -39,7 +39,13 @@ bb's chat with its message box, so you can read and reply there.
   beside Orbit.
 - **Read state:** opening a thread's chat marks it read, as going to the thread does. So does
   closing it, for a reply that landed while it was open.
-- **Only you move it.** Nothing an agent does opens, swaps or closes the chat.
+- **With Switchboard:** a thread you open here counts as one opened from Switchboard's Waiting
+  view. So an update you've read here and not answered moves to its Still with you, and stays
+  until you reply in it or dismiss it. Orbit tells Switchboard with a `switchboard:thread-opened`
+  event on the window, just before it marks the thread read. It needs Switchboard 0.2.12 or
+  later, and without Switchboard nothing listens.
+- **Only you move it.** Nothing a thread does opens, swaps or closes the chat. Turning
+  `chatInOrbit` off closes it.
 
 ## Themes
 

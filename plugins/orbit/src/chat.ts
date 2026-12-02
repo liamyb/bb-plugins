@@ -64,6 +64,23 @@ export function recall(memory: ChatMemory, now: number): OpenChat | null {
 }
 
 /**
+ * Switchboard's event for a thread's chat opened outside it, fired on
+ * `window` just before the thread is marked read, while it still has its
+ * place in Switchboard's Waiting view. Switchboard then treats the thread as
+ * one opened from Waiting, so an update you've read here and not answered is
+ * held under its Still with you. The name and the detail's shape are
+ * Switchboard's (`OPENED_ELSEWHERE_EVENT` and `openedElsewhere` in its
+ * `src/waiting.ts`); `chat.test.ts` fails if they stop matching. Without
+ * Switchboard nothing listens.
+ */
+export const OPENED_EVENT = "switchboard:thread-opened";
+
+/** The event's detail for a thread. */
+export function openedDetail(threadId: string): { threadId: string; source: "orbit" } {
+  return { threadId, source: "orbit" };
+}
+
+/**
  * What a plain click on a thread does: its chat beside the map, or (with the
  * setting off, or Cmd or Ctrl held) what bb does with a thread.
  */

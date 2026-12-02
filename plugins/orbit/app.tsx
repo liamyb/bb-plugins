@@ -37,7 +37,17 @@ import {
 import type { rpcContract } from "./server";
 import { findDesk, ledgerFileName, ledgerFolder, parseLedger, type LedgerAsk } from "./src/rules";
 import { buildLayout, LOOSE_ID, type LayoutThread } from "./src/layout";
-import { back, clickTarget, follow, pick, recall, type ChatMemory, type OpenChat } from "./src/chat";
+import {
+  OPENED_EVENT,
+  back,
+  clickTarget,
+  follow,
+  openedDetail,
+  pick,
+  recall,
+  type ChatMemory,
+  type OpenChat,
+} from "./src/chat";
 import { cardRowTitle, threadIdForTitle, threadIdFromHref, workspaceFileFromHref } from "./src/links";
 import {
   BEATS_CHANNEL,
@@ -1153,10 +1163,15 @@ function OrbitPage() {
   // Opening a thread's chat reads it, as going to the thread does. So does
   // leaving it (Back, Escape, another thread), for a reply that landed while
   // it was open: each is something you did with the chat in front of you.
+  // Switchboard hears first, while the thread still has its place in its
+  // Waiting view, and holds an update you've opened under Still with you as
+  // it would one opened from Waiting (src/chat.ts `OPENED_EVENT`).
   const read = useCallback(
     (id: string | undefined) => {
-      if (id === undefined || rosterRef.current.byId.get(id)?.isUnread !== true) return;
-      void sdk.threads.markRead({ threadId: id }).catch(() => undefined);
+      const thread = id === undefined ? undefined : rosterRef.current.byId.get(id);
+      if (id === undefined || thread === undefined) return;
+      window.dispatchEvent(new CustomEvent(OPENED_EVENT, { detail: openedDetail(id) }));
+      if (thread.isUnread) void sdk.threads.markRead({ threadId: id }).catch(() => undefined);
     },
     [sdk],
   );

@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { RESTORE_MS, back, clickTarget, follow, pick, recall } from "./chat.ts";
+import { fileURLToPath } from "node:url";
+import { OPENED_EVENT, RESTORE_MS, back, clickTarget, follow, openedDetail, pick, recall } from "./chat.ts";
+
+// The event that tells Switchboard a chat was opened here is Switchboard's to
+// define. Checked against its source when that's beside this folder.
+const switchboardUrl = new URL("../../switchboard/src/waiting.ts", import.meta.url);
+const skip = existsSync(fileURLToPath(switchboardUrl)) ? false : "Switchboard's source isn't beside this folder";
+
+test("the opened-here event is the one Switchboard listens for, and it reads the thread from it", { skip }, async () => {
+  const theirs = (await import(switchboardUrl.href)) as {
+    OPENED_ELSEWHERE_EVENT: string;
+    openedElsewhere(detail: unknown): string | null;
+  };
+  assert.equal(OPENED_EVENT, theirs.OPENED_ELSEWHERE_EVENT);
+  assert.equal(theirs.openedElsewhere(openedDetail("thr_abc123")), "thr_abc123");
+});
+
+test("the opened-here event names the thread and says it came from Orbit", () => {
+  assert.equal(OPENED_EVENT, "switchboard:thread-opened");
+  assert.deepEqual(openedDetail("thr_abc123"), { threadId: "thr_abc123", source: "orbit" });
+});
 
 test("a thread picked on the map opens alone, with nothing to go back to", () => {
   assert.deepEqual(pick("thr_a"), { id: "thr_a", trail: [] });
