@@ -11,11 +11,19 @@
 //   applies it with the same reducer the server uses (src/model.ts).
 // - Today's front desk asks come from the desk's ledger file, read the way
 //   Switchboard reads it, by Switchboard's own rules (src/rules.ts).
+// - A click on a thread opens bb's own chat for it beside the map
+//   (src/chat.ts), so the map stays where it is. Links inside that chat
+//   follow Switchboard's rules for a chat on a plugin's page (src/links.ts).
 //
-// Nothing here starts an agent turn: it's bb's own state, drawn.
+// Nothing here starts an agent turn: it's bb's own state, drawn. The chat is
+// bb's, and sends only what you type into it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ThreadChat,
+  ThreadTitle,
   definePluginApp,
+  experimental_useAppPanel as useAppPanel,
+  experimental_usePanelTabs as usePanelTabs,
   experimental_useSidebarThreads as useSidebarThreads,
   useBbNavigate,
   useRealtime,
@@ -29,6 +37,8 @@ import {
 import type { rpcContract } from "./server";
 import { findDesk, ledgerFileName, ledgerFolder, parseLedger, type LedgerAsk } from "./src/rules";
 import { buildLayout, LOOSE_ID, type LayoutThread } from "./src/layout";
+import { back, clickTarget, follow, pick, recall, type ChatMemory, type OpenChat } from "./src/chat";
+import { cardRowTitle, threadIdForTitle, threadIdFromHref, workspaceFileFromHref } from "./src/links";
 import {
   BEATS_CHANNEL,
   HIST_MINUTES,
@@ -69,6 +79,7 @@ interface Settings {
   frontDesk: string;
   ledgerFolder: string;
   motion: boolean;
+  chatInOrbit: boolean;
 }
 
 function parseSettings(values: Record<string, unknown> | undefined): Settings {
@@ -77,6 +88,7 @@ function parseSettings(values: Record<string, unknown> | undefined): Settings {
     frontDesk: text(values?.frontDesk, "Front desk"),
     ledgerFolder: text(values?.ledgerFolder, "automation/front-desk/ledger"),
     motion: values?.motion !== false,
+    chatInOrbit: values?.chatInOrbit !== false,
   };
 }
 
@@ -480,10 +492,13 @@ interface MapProps {
   still: boolean;
   sceneRef: { current: Scene | null };
   note: string | null;
+  /** The thread whose chat is open beside the map. */
+  openId: string | null;
+  chatInOrbit: boolean;
   onOpen(id: string, split: boolean): void;
 }
 
-function OrbitMap({ roster, state, asks, palette, still, sceneRef, note, onOpen }: MapProps) {
+function OrbitMap({ roster, state, asks, palette, still, sceneRef, note, openId, chatInOrbit, onOpen }: MapProps) {
   const box = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
@@ -536,6 +551,9 @@ function OrbitMap({ roster, state, asks, palette, still, sceneRef, note, onOpen 
   useEffect(() => {
     sceneRef.current?.setStill(still);
   }, [still, sceneRef]);
+  useEffect(() => {
+    sceneRef.current?.setOpen(openId);
+  }, [openId, sceneRef]);
 
   const hovered = hover === null ? undefined : roster.byId.get(hover.id);
   return (
@@ -556,7 +574,7 @@ function OrbitMap({ roster, state, asks, palette, still, sceneRef, note, onOpen 
         </div>
       )}
       {hover !== null && hovered !== undefined && size !== null && (
-        <Tip roster={roster} thread={hovered} vitals={state.vitals[hovered.id]} at={hover} size={size} />
+        <Tip roster={roster} thread={hovered} vitals={state.vitals[hovered.id]} at={hover} size={size} chatInOrbit={chatInOrbit} />
       )}
     </div>
   );
@@ -576,9 +594,10 @@ interface TipProps {
   vitals: Vitals | undefined;
   at: Hover;
   size: { width: number; height: number };
+  chatInOrbit: boolean;
 }
 
-function Tip({ roster, thread, vitals, at, size }: TipProps) {
+function Tip({ roster, thread, vitals, at, size, chatInOrbit }: TipProps) {
   const now = useNow(1000);
   const condition = nodeState(thread);
   const whom = condition === "working" ? forWhom(roster, vitals) : null;
@@ -623,7 +642,7 @@ function Tip({ roster, thread, vitals, at, size }: TipProps) {
         </div>
       )}
       <div className="orb-tip-line">Last active {formatElapsed(now - last)} ago</div>
-      <div className="orb-tip-hint">Click to open · Cmd-click for a split</div>
+      <div className="orb-tip-hint">{chatInOrbit ? "Click for its chat · Cmd-click for a pane" : "Click to open · Cmd-click for a pane"}</div>
     </div>
   );
 }
@@ -845,11 +864,206 @@ function Feed({ roster, state, onOpen }: Omit<ListProps, "now">) {
   );
 }
 
+// ---- A thread's chat, beside the map ----------------------------------------
+
+/** A row of bb's Threads card: the button that opens its thread (not "Show the whole message"). */
+const CARD_ROW_SELECTOR = 'section[aria-label="Threads"] li button[title^="Open “"]';
+
+interface ReactFiberish {
+  memoizedProps?: unknown;
+  return?: ReactFiberish | null;
+}
+
+/**
+ * The thread a Threads card row opens, as Switchboard finds it: bb draws the
+ * row as a button with no link, titled `Open “<thread title>”`, so the title
+ * picks it out when only one thread has it. Two threads with the same title
+ * fall back to the row's React props (a `thread` prop a level or two up),
+ * which aren't bb's API and may change; with neither, the click is left to bb.
+ */
+function cardRowThread(row: Element, threads: Iterable<{ id: string; displayTitle: string }>): string | null {
+  const title = cardRowTitle(row.getAttribute("title") ?? "");
+  if (title === null) return null;
+  const byTitle = threadIdForTitle(title, threads);
+  if (byTitle !== null) return byTitle;
+  try {
+    const key = Object.keys(row).find((name) => name.startsWith("__reactFiber$"));
+    let fiber = key === undefined ? null : ((row as unknown as Record<string, ReactFiberish>)[key] ?? null);
+    for (let depth = 0; depth < 4 && fiber !== null && fiber !== undefined; depth += 1) {
+      const props = fiber.memoizedProps as { thread?: { id?: unknown } } | null | undefined;
+      const id = props?.thread?.id;
+      if (typeof id === "string" && /^thr_[a-z0-9]+$/.test(id)) return id;
+      fiber = fiber.return ?? null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * What the pages leave for the next one. bb rebuilds a plugin's page as its
+ * window crosses bb's compact width, and the chat shouldn't close for that
+ * (src/chat.ts `recall`).
+ */
+const chatMemory: ChatMemory = { chat: null, at: 0, pages: 0 };
+
+interface ChatProps {
+  chat: OpenChat;
+  roster: Roster;
+  state: OrbitState;
+  focusRequest: number;
+  /** A thread link clicked inside the chat. */
+  onFollow(id: string): void;
+  /** Back along the links followed, or close. */
+  onBack(): void;
+  onPane(id: string): void;
+}
+
+function ChatPane({ chat, roster, state, focusRequest, onFollow, onBack, onPane }: ChatProps) {
+  const navigate = useBbNavigate();
+  const panel = useAppPanel();
+  const tabs = usePanelTabs();
+  const body = useRef<HTMLDivElement | null>(null);
+  const live = useRef({ chat, roster, navigate, panel, tabs, onFollow });
+  live.current = { chat, roster, navigate, panel, tabs, onFollow };
+
+  // Links in the chat, caught on the way down, before bb's own handler. A
+  // thread link (or a row of a Threads card) opens that thread here instead of
+  // taking the window to it. A workspace file opens in this page's side panel,
+  // as it does in a thread's own view: on a plugin's page bb's chat has no
+  // file opener, so the browser would follow the link against the page's
+  // address. A Cmd-, Ctrl-, Shift- or Alt-click is left to bb.
+  useEffect(() => {
+    const element = body.current;
+    if (element === null) return;
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const anchor = target?.closest("a[href]") ?? null;
+      const row = anchor === null ? (target?.closest(CARD_ROW_SELECTOR) ?? null) : null;
+      const now = live.current;
+      let id: string | null = null;
+      if (anchor !== null && element.contains(anchor)) {
+        const href = anchor.getAttribute("href") ?? "";
+        id = threadIdFromHref(href, window.location.origin);
+        if (id === null && openLinkedFile(href, now.roster.byId.get(now.chat.id), now.navigate, now.panel, () => live.current.tabs)) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      } else if (row !== null && element.contains(row)) {
+        id = cardRowThread(row, now.roster.byId.values());
+      }
+      if (id === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      now.onFollow(id);
+    };
+    element.addEventListener("click", onClick, true);
+    return () => element.removeEventListener("click", onClick, true);
+  }, []);
+
+  const thread = roster.byId.get(chat.id);
+  const vitals = state.vitals[chat.id];
+  const condition = thread === undefined ? null : nodeState(thread);
+  const fill = contextFill(vitals);
+  const doing = condition === "working" ? (vitals?.doing ?? null) : null;
+  const before = chat.trail.at(-1);
+  const beforeTitle = before === undefined ? null : titleOf(roster, before);
+  return (
+    <section className="orb-chat" aria-label={thread === undefined ? "Chat" : `Chat: ${thread.displayTitle}`}>
+      <div className="orb-chat-head">
+        <button
+          type="button"
+          className="orb-icon-button"
+          aria-label={beforeTitle !== null ? `Back to ${beforeTitle}` : "Close the chat"}
+          title={beforeTitle !== null ? `Back to ${beforeTitle}` : "Close the chat (Esc)"}
+          onClick={onBack}
+        >
+          {beforeTitle !== null ? "←" : "×"}
+        </button>
+        {condition !== null && <span className="orb-dot" data-state={condition} aria-hidden="true" />}
+        <span className="orb-chat-title">
+          <ThreadTitle threadId={chat.id} />
+        </span>
+        <span className="orb-chat-meta">
+          {condition === "asking" || condition === "error" ? <span>{STATE_WORD[condition]}</span> : null}
+          {condition === "working" && (doing === null ? <span>Working</span> : <b>{doing.tool}</b>)}
+          {fill !== null && vitals?.used != null && vitals.window != null && (
+            <span title={`${formatTokens(vitals.used)} of ${formatTokens(vitals.window)} context (${Math.round(fill * 100)}%)`}>
+              <Level fill={fill} />
+            </span>
+          )}
+        </span>
+        <button
+          type="button"
+          className="orb-icon-button"
+          aria-label="Open in a pane beside Orbit"
+          title="Open in a pane beside Orbit"
+          onClick={() => onPane(chat.id)}
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.75" />
+            <path d="M8 2.75v10.5" />
+          </svg>
+        </button>
+      </div>
+      <div className="orb-chat-body" ref={body}>
+        <ThreadChat
+          key={chat.id}
+          threadId={chat.id}
+          variant="compact"
+          layout="contained"
+          permissionPolicy="editable"
+          focusRequest={focusRequest}
+        />
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A workspace file linked from the chat, opened in this page's side panel.
+ * False when the link isn't a file in that chat's checkout, or bb wouldn't
+ * open it, so the click is left to bb.
+ */
+function openLinkedFile(
+  href: string,
+  thread: PluginSidebarThread | undefined,
+  navigate: ReturnType<typeof useBbNavigate>,
+  panel: ReturnType<typeof useAppPanel>,
+  tabsNow: () => ReturnType<typeof usePanelTabs>,
+): boolean {
+  const environment = thread?.environment ?? null;
+  if (environment === null || environment.id === null) return false;
+  const path = workspaceFileFromHref(href, environment.path);
+  if (path === null) return false;
+  const opened = navigate.experimental_openFilePreview({
+    target: { kind: "workspace", environmentId: environment.id, path },
+    location: null,
+  });
+  if (!opened) return false;
+  // In bb's compact layout the tab is added without the panel showing: select it.
+  window.setTimeout(() => {
+    const tabs = tabsNow();
+    if (tabs.open) return;
+    const tab = tabs.tabs.find(
+      (candidate) =>
+        candidate.detail.kind === "file" && (candidate.detail.path === path || candidate.detail.path.endsWith(`/${path}`)),
+    );
+    if (tab !== undefined) panel.selectTab(tab.key);
+  }, 400);
+  return true;
+}
+
 // ---- The page ---------------------------------------------------------------
 
 function OrbitPage() {
   useStyle();
   const navigate = useBbNavigate();
+  const sdk = useSdk();
   const { values } = useSettings();
   const settings = useMemo(() => parseSettings(values as Record<string, unknown> | undefined), [values]);
   const roster = useRoster(settings.frontDesk);
@@ -919,13 +1133,90 @@ function OrbitPage() {
   const anyWorking = roster.threads.some((thread) => nodeState(thread) === "working");
   const now = useNow(anyWorking ? 1000 : 15_000);
 
+  // The chat beside the map. Only you open, swap or close it: a click on a
+  // thread, a link inside the chat, Back, Escape. Nothing an agent does moves it.
+  const [chat, setChat] = useState<OpenChat | null>(() => recall(chatMemory, Date.now()));
+  const [focusRequest, setFocusRequest] = useState(0);
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  useEffect(() => {
+    chatMemory.pages += 1;
+    return () => {
+      chatMemory.pages -= 1;
+      chatMemory.at = Date.now();
+    };
+  }, []);
+  useEffect(() => {
+    chatMemory.chat = chat;
+  }, [chat]);
+
+  // Opening a thread's chat reads it, as going to the thread does. So does
+  // leaving it (Back, Escape, another thread), for a reply that landed while
+  // it was open: each is something you did with the chat in front of you.
+  const read = useCallback(
+    (id: string | undefined) => {
+      if (id === undefined || rosterRef.current.byId.get(id)?.isUnread !== true) return;
+      void sdk.threads.markRead({ threadId: id }).catch(() => undefined);
+    },
+    [sdk],
+  );
   const open = useCallback(
-    (id: string, split: boolean) => {
-      if (split) navigate.toThread(id, { split: true });
-      else navigate.toThread(id);
+    (id: string, modifier: boolean) => {
+      const target = clickTarget({ modifier, chatInOrbit: settings.chatInOrbit });
+      if (target === "pane") navigate.toThread(id, { split: true });
+      else if (target === "thread") navigate.toThread(id);
+      else {
+        read(chatRef.current?.id);
+        setChat(pick(id));
+        setFocusRequest((request) => request + 1);
+        read(id);
+      }
+    },
+    [navigate, settings.chatInOrbit, read],
+  );
+  const followLink = useCallback(
+    (id: string) => {
+      read(chatRef.current?.id);
+      setChat((current) => follow(current, id));
+      read(id);
+    },
+    [read],
+  );
+  const stepBack = useCallback(() => {
+    read(chatRef.current?.id);
+    setChat((current) => (current === null ? null : back(current)));
+  }, [read]);
+  const toPane = useCallback(
+    (id: string) => {
+      setChat(null);
+      navigate.toThread(id, { split: true });
     },
     [navigate],
   );
+  // With the setting turned off, an open chat goes: a click no longer leads to one.
+  useEffect(() => {
+    if (!settings.chatInOrbit) setChat(null);
+  }, [settings.chatInOrbit]);
+
+  // Escape closes the chat. Listened for on the document, because focus can
+  // sit on the body (after answering a question, say) where the page's own
+  // handler would never see it; keys aimed at another pane are left alone.
+  const chatOpen = chat !== null;
+  useEffect(() => {
+    if (!chatOpen || page === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target;
+      const inPage = target instanceof Node && page.contains(target);
+      const nowhere = target === document.body || target === document.documentElement || target === document;
+      if (!inPage && !nowhere) return;
+      event.preventDefault();
+      read(chatRef.current?.id);
+      setChat(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [chatOpen, page, read]);
 
   const note =
     roster.status === "loading"
@@ -941,7 +1232,13 @@ function OrbitPage() {
               : null;
 
   return (
-    <div className="orb-page" ref={setPage} data-skin={palette?.lcd === true ? "lcd" : "plain"}>
+    <div
+      className="orb-page"
+      ref={setPage}
+      data-skin={palette?.lcd === true ? "lcd" : "plain"}
+      data-chat={chat !== null ? "" : undefined}
+      data-still={still ? "" : undefined}
+    >
       <span className="orb-probe" ref={setProbe} aria-hidden="true" />
       <div className="orb-frame">
         <div className="orb-main">
@@ -954,6 +1251,8 @@ function OrbitPage() {
             still={still}
             sceneRef={sceneRef}
             note={note}
+            openId={chat?.id ?? null}
+            chatInOrbit={settings.chatInOrbit}
             onOpen={open}
           />
           <Spectrum state={live.state} now={now} />
@@ -962,6 +1261,17 @@ function OrbitPage() {
           <NowList roster={roster} state={live.state} now={now} onOpen={open} />
           <Feed roster={roster} state={live.state} onOpen={open} />
         </div>
+        {chat !== null && (
+          <ChatPane
+            chat={chat}
+            roster={roster}
+            state={live.state}
+            focusRequest={focusRequest}
+            onFollow={followLink}
+            onBack={stepBack}
+            onPane={toPane}
+          />
+        )}
       </div>
     </div>
   );

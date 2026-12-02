@@ -12,7 +12,7 @@ plain-English asks, and it's what I run every day.
 | [Switchboard](plugins/switchboard/) | A compact page listing the chats open in your panes, in any bb window, with a state word each. Click one and bb's chat slides open in place. Made for a small second window (Cmd+Shift+N); Cmd+Shift+S opens it |
 | [Theme Toggle](plugins/theme-toggle/) | One button in the sidebar footer, or Cmd+Option+T, switches bb between two themes (Sandbar and Mixtape unless you pick others), or goes round three when you set a third |
 | [Status Strip](plugins/status-strip/) | A one-line readout above each thread's composer, like a player's display: how many threads are working, how much of this thread's context window is used (on an LED bar) and its branch. Click it for the working threads |
-| [Orbit](plugins/orbit/) | A live map of every thread across bb. Today's front desk sits in the middle, each section is a system round its pinned hub, and child threads sit beside their parents. A working thread glows, each tool call sends out a ripple with the tool's name, and a hand-off between threads flies across as a comet. It draws bb's own state and starts no agent turns |
+| [Orbit](plugins/orbit/) | A live map of every thread across bb. Today's front desk sits in the middle, each section is a system round its pinned hub, and child threads sit beside their parents. A working thread glows, each tool call sends out a ripple with the tool's name, and a hand-off between threads flies across as a comet. Click a thread and its chat opens beside the map. It draws bb's own state and starts no agent turns |
 | [Sandbar theme](themes/sandbar/) | A sand-and-sea palette, plus the layout that makes the above work: a taller top bar, sliding panes, the attention colours and the blade slide |
 | [Mixtape theme](themes/mixtape/) | The same layout dressed as a late-90s media player: brushed-silver chrome and keys, green LCD readouts and a level meter, with light reading panels in light mode and dark ones in dark mode |
 | [Palm Noir theme](themes/palm-noir/) | The same layout at dusk on the coast: night-sky bars with a neon horizon, pane titles lit like neon signs, a sunset down the rail, and the coast itself, with the sun, the sea and palms, as a wallpaper behind the threads |
@@ -30,7 +30,7 @@ bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.3.0 --plugin p
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin switchboard --tag-prefix switchboard/
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.2.0 --plugin theme-toggle --tag-prefix theme-toggle/
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin status-strip --tag-prefix status-strip/
-bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin orbit --tag-prefix orbit/
+bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.2.0 --plugin orbit --tag-prefix orbit/
 ```
 
 **Message Times** works on its own, with any theme.

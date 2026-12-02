@@ -1,6 +1,7 @@
 # Orbit
 
-A live map of every thread across bb, drawn from bb's own state. It starts no agent turns.
+A live map of every thread across bb, drawn from bb's own state. It starts no agent turns. Click a
+thread and bb's own chat for it opens beside the map, so you can read and reply without leaving.
 
 - **The map:** today's front desk sits in the middle. Every section is a system round it, with the
   section's pinned thread as its hub and its other threads on rings round the hub. A child thread
@@ -18,8 +19,27 @@ A live map of every thread across bb, drawn from bb's own state. It starts no ag
   the turn is for, how long it's run, its context and what it's doing this second. Feed is the tool
   calls and hand-offs as they happen. Under the map are tool calls a minute for the last hour.
 
-Hover a thread for its card. Click to open it, Cmd-click to open it in a split. Clicking a row in
-Now or Feed does the same.
+Hover a thread for its card. Click it for its chat, Cmd-click to open it in a pane beside Orbit.
+Clicking a row in Now or Feed does the same.
+
+## The chat beside the map
+
+A click on a thread opens bb's own chat for it inside Orbit, so the map stays where it is. It's
+bb's chat with its message box, so you can read and reply there.
+
+- **Where it sits:** in a wide window the chat takes the place of Now and Feed, and the map stays
+  whole beside it. In a narrow window it covers the page.
+- **On the map:** four corners mark the thread whose chat is open, and its name is drawn.
+- **Links inside the chat stay in Orbit.** A thread link, or a row of a Threads card, opens that
+  thread in the chat, and ← steps back the way you came. A link to a file in the thread's checkout
+  opens in the page's side panel. The panel takes room from the page, so in all but a very wide
+  window the chat then covers the map until you close the panel.
+- **Closing it:** × or Escape. From the message box, the first Escape leaves the box and the
+  second closes the chat. The button at the right of the chat's title moves the thread to a pane
+  beside Orbit.
+- **Read state:** opening a thread's chat marks it read, as going to the thread does. So does
+  closing it, for a reply that landed while it was open.
+- **Only you move it.** Nothing an agent does opens, swaps or closes the chat.
 
 ## Themes
 
@@ -35,6 +55,7 @@ to restyle it, and `--orbit-lcd` (to any value) for the LCD look.
 bb plugin config orbit set frontDesk "Front desk"
 bb plugin config orbit set ledgerFolder automation/front-desk/ledger
 bb plugin config orbit set motion false
+bb plugin config orbit set chatInOrbit false
 ```
 
 - `frontDesk`: the section (name or id) whose pinned thread goes in the middle. With no pin, the
@@ -43,6 +64,8 @@ bb plugin config orbit set motion false
   line). A relative path is read from the desk thread's checkout. Empty: no dotted lines.
 - `motion`: off draws the map still. It still follows bb live. Your system's Reduce motion
   setting does the same.
+- `chatInOrbit`: off sends a click to the thread itself, leaving Orbit, as before 0.2.0. Cmd-click
+  still opens a pane.
 
 ## What it reads, and when
 
@@ -63,10 +86,14 @@ waiting on you, for finding today's front desk and for reading its ledger. bb wo
 that imports from outside its own folder, so they're copied into `src/rules.ts`, word for word.
 `npm test` runs both copies over the same inputs and fails if they've drifted apart.
 
+The chat follows Switchboard too. On a plugin's page bb's chat sends a thread link to the thread's
+own view and can't open a workspace file link at all, which Switchboard solved for the chat in its
+slide. Those rules are copied into `src/links.ts` and tested against Switchboard's the same way.
+
 ## Install
 
 ```sh
-bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin orbit --tag-prefix orbit/
+bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.2.0 --plugin orbit --tag-prefix orbit/
 ```
 
 It needs bb 0.49 or later. The middle of the map is the pinned thread of a section called

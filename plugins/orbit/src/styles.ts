@@ -505,6 +505,7 @@ export const CSS = `
   font-weight: 600;
 }
 .orb-dot {
+  flex: none;
   width: 0.5625rem;
   height: 0.5625rem;
   border-radius: 50%;
@@ -518,6 +519,13 @@ export const CSS = `
 }
 .orb-dot[data-state="error"] {
   background: var(--destructive);
+}
+.orb-dot[data-state="unread"] {
+  background: color-mix(in oklab, var(--orb-readout) 60%, transparent);
+}
+.orb-dot[data-state="idle"] {
+  background: none;
+  box-shadow: inset 0 0 0 1.25px var(--muted-foreground);
 }
 @keyframes orb-breathe {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--orb-readout) 45%, transparent); }
@@ -572,6 +580,132 @@ export const CSS = `
 .orb-page[data-skin="lcd"] .orb-panel-count {
   font-size: 1.0625em;
   line-height: 1;
+}
+
+/* A thread's chat, opened from the map or a list (src/chat.ts). Narrow: it
+   covers the page. Wide: it takes the side column's place, so the map stays
+   whole beside it. bb draws the chat itself; this is only its frame. */
+.orb-chat {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background, var(--canvas));
+  animation: orb-chat-in 0.18s ease-out;
+}
+@container orbit (min-width: ${WIDE_MIN_PX}px) {
+  .orb-chat {
+    position: relative;
+    inset: auto;
+    flex: none;
+    width: clamp(24rem, 40cqw, 36rem);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 0.5rem);
+  }
+  .orb-page[data-chat] .orb-side {
+    display: none;
+  }
+}
+.orb-page[data-skin="lcd"] .orb-chat {
+  border-color: var(--mx-chrome-edge, var(--border));
+}
+@keyframes orb-chat-in {
+  from { opacity: 0; transform: translateX(1.25rem); }
+}
+.orb-page[data-still] .orb-chat {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb-chat { animation: none; }
+}
+.orb-chat-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4375rem;
+  min-height: 2.5rem;
+  padding: 0.3125rem 0.4375rem 0.3125rem 0.375rem;
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+.orb-chat-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orb-chat-title > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orb-chat-meta {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.4375rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.orb-chat-meta b {
+  color: var(--orb-readout);
+  font-weight: 600;
+}
+.orb-chat-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.orb-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius, 0.5rem) * 0.75);
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: default;
+}
+.orb-icon-button:hover {
+  background: var(--accent);
+  color: var(--foreground, var(--ink));
+}
+.orb-icon-button:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: 1px;
+}
+.orb-icon-button svg {
+  display: block;
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+.orb-chat-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.orb-chat-body > * {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* The title bar's count. */

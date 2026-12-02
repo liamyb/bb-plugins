@@ -166,6 +166,13 @@ export default function orbit(bb: BbPluginApi): void {
         "Ripples for tool calls, comets for hand-offs, a glow on threads that are working. Off: the map still follows bb live, but it's drawn still. Your system's Reduce motion setting turns it off too.",
       default: true,
     },
+    chatInOrbit: {
+      type: "boolean",
+      label: "Open chats beside the map",
+      description:
+        "Clicking a thread on the map, in Now or in Feed opens bb's chat for it beside the map, so Orbit stays where it is. Off: a click goes to the thread, leaving Orbit. Either way, Cmd-click opens it in a pane beside Orbit.",
+      default: true,
+    },
   });
 
   let state: OrbitState = emptyState();

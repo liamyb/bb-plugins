@@ -176,6 +176,10 @@ export class Scene {
   private ripples: Ripple[] = [];
   private comets: Comet[] = [];
   private hover: string | null = null;
+  /** The thread whose chat is open beside the map. */
+  private open: string | null = null;
+  /** A thread just clicked: its card stays away until the pointer leaves it. */
+  private clicked: string | null = null;
   private still = false;
   private frame = 0;
   private slow = 0;
@@ -244,6 +248,13 @@ export class Scene {
   setPalette(palette: Palette): void {
     this.palette = palette;
     this.grid = null;
+    this.request();
+  }
+
+  /** The thread whose chat is open beside the map: it's marked, and named, until the chat closes. */
+  setOpen(id: string | null): void {
+    if (this.open === id) return;
+    this.open = id;
     this.request();
   }
 
@@ -316,7 +327,11 @@ export class Scene {
   private readonly onClick = (event: MouseEvent) => {
     const box = this.canvas.getBoundingClientRect();
     const id = this.hit(event.clientX - box.left, event.clientY - box.top);
-    if (id !== null) this.callbacks.onOpen(id, event.metaKey || event.ctrlKey);
+    if (id === null) return;
+    // The card has done its job once you've clicked: it would only sit over the map.
+    this.clicked = id;
+    this.callbacks.onHover(null, 0, 0);
+    this.callbacks.onOpen(id, event.metaKey || event.ctrlKey);
   };
 
   private readonly onVisibility = () => {
@@ -326,10 +341,11 @@ export class Scene {
   private setHover(id: string | null, x: number, y: number): void {
     if (id !== this.hover) {
       this.hover = id;
+      this.clicked = null;
       this.canvas.style.cursor = id === null ? "default" : "pointer";
       this.request();
     }
-    this.callbacks.onHover(id, x, y);
+    this.callbacks.onHover(id !== null && id === this.clicked ? null : id, x, y);
   }
 
   private request(): void {
@@ -746,6 +762,21 @@ export class Scene {
         ctx.arc(at.x, at.y, r + (node.role === "child" ? 6 : 12) * u, 0, TAU);
         ctx.stroke();
       }
+
+      // The thread whose chat is open: four corners round it, like a viewfinder.
+      if (this.open === node.id) {
+        const reach = r + (node.role === "child" ? 8.5 : 15.5) * u;
+        ctx.strokeStyle = rgba(palette.text, 1);
+        ctx.lineWidth = 1.75;
+        ctx.lineCap = "round";
+        for (let corner = 0; corner < 4; corner += 1) {
+          const middle = Math.PI / 4 + (corner * TAU) / 4;
+          ctx.beginPath();
+          ctx.arc(at.x, at.y, reach, middle - 0.42, middle + 0.42);
+          ctx.stroke();
+        }
+        ctx.lineCap = "butt";
+      }
     }
 
     // Ripples, and the tool names rising from them.
@@ -811,8 +842,17 @@ export class Scene {
     const roomy = width >= 640;
     const nameWidth = Math.max(96, Math.min(150, width * 0.24));
     const named = data.nodes
-      .filter((node) => ((node.labelled && (roomy || node.role !== "child")) || this.hover === node.id) && node.label.length > 0)
-      .sort((a, b) => Number(this.hover === b.id) - Number(this.hover === a.id) || rank[a.state] - rank[b.state]);
+      .filter(
+        (node) =>
+          ((node.labelled && (roomy || node.role !== "child")) || this.hover === node.id || this.open === node.id) &&
+          node.label.length > 0,
+      )
+      .sort(
+        (a, b) =>
+          Number(this.hover === b.id) - Number(this.hover === a.id) ||
+          Number(this.open === b.id) - Number(this.open === a.id) ||
+          rank[a.state] - rank[b.state],
+      );
     const line = palette.fontSize + 2;
     const seen = new Set<string>();
     for (const node of named) {
@@ -822,7 +862,7 @@ export class Scene {
       const hovered = this.hover === node.id;
       const label = this.fit(node.label, hovered ? Math.min(240, width - 16) : nameWidth);
       const measured = ctx.measureText(label).width;
-      const gap = node.r + (node.state === "working" ? 12 : 9) * u;
+      const gap = node.r + (this.open === node.id ? 18 : node.state === "working" ? 12 : 9) * u;
       const sides: [number, number][] = [
         [Math.cos(node.out), Math.sin(node.out)],
         [1, 0],
@@ -859,7 +899,13 @@ export class Scene {
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       const colour = node.state === "asking" ? palette.ask : node.state === "error" ? palette.error : palette.text;
-      this.write(label, box.x, box.y + line / 2, rgba(colour, hovered || node.state !== "idle" ? 1 : 0.85), node.state === "working");
+      this.write(
+        label,
+        box.x,
+        box.y + line / 2,
+        rgba(colour, hovered || this.open === node.id || node.state !== "idle" ? 1 : 0.85),
+        node.state === "working",
+      );
     }
     for (const id of this.sides.keys()) if (!seen.has(id)) this.sides.delete(id);
     this.crowd = taken;

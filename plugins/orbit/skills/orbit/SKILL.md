@@ -1,12 +1,12 @@
 ---
 name: orbit
-description: "What the Orbit bb plugin is: a page with a live map of every bb thread (front desk in the middle, each section a system round it with its pinned hub, children beside their parents), what its ripples, comets, rings and colours mean, the Now and Feed lists and the tool-calls chart beside it, its settings, and what it reads. Use when the user asks about Orbit, the agent map or activity visualisation, what something on the map means, why a thread is or isn't on it, why the map isn't moving, or how much it costs to run."
+description: "What the Orbit bb plugin is: a page with a live map of every bb thread (front desk in the middle, each section a system round it with its pinned hub, children beside their parents), what its ripples, comets, rings and colours mean, the Now and Feed lists and the tool-calls chart beside it, the chat that opens beside the map when a thread is clicked, its settings, and what it reads. Use when the user asks about Orbit, the agent map or activity visualisation, what something on the map means, why a thread is or isn't on it, why the map isn't moving, what clicking a thread does or why it opens a chat in Orbit, or how much it costs to run."
 ---
 
 # Orbit
 
 A nav panel (rail icon, `/plugins/orbit/orbit`) that draws bb's own state. It starts no agent
-turns and spends no tokens.
+turns and spends no tokens. The chat it opens is bb's own and sends only what the user types.
 
 - **Layout:** today's front desk (the pinned thread of the `frontDesk` section, else its newest)
   is in the middle. Each other section is a system on a path round it: the section's newest
@@ -33,7 +33,29 @@ turns and spends no tokens.
   context tokens held by working threads, hand-offs today, desk asks today); Now (threads
   working, asking or failed, with model, who the turn is for, elapsed time, context bar and the
   current tool); Feed (the last 60 tool calls, turn requests and turn ends); tool calls a minute
-  for the last hour. Rows open their thread; Cmd-click opens a split.
+  for the last hour. A row does what a click on its thread does.
+- **Clicking a thread** (on the map, in Now or in Feed) opens bb's own chat for it
+  (`ThreadChat`, compact, with its composer) inside Orbit, so the page never leaves. In the wide
+  layout (the page 860px or wider) the chat takes the side column's place, `clamp(24rem, 40cqw,
+  36rem)` wide, and the map resizes beside it; under that it covers the page. Cmd- or Ctrl-click
+  opens the thread in a pane beside Orbit (`toThread(id, { split: true })`), and so does the
+  button at the right of the chat's title, which closes the chat. With `chatInOrbit` off a plain
+  click goes to the thread (`toThread(id)`), leaving Orbit, as before 0.2.0.
+- **The open chat:** four corners mark its thread on the map, and its name is drawn. A thread
+  link or a Threads card row clicked inside the chat opens that thread in its place, and ← steps
+  back along the links followed (`src/chat.ts`); picking a thread on the map starts afresh. A
+  link to a file in the thread's checkout opens in the page's side panel
+  (`experimental_openFilePreview`), which narrows the page; under 860px the chat then covers
+  the map until the panel closes. × or Escape closes the chat; from the composer bb takes the first
+  Escape (it leaves the box) and the second closes. Modified clicks on links are left to bb.
+- **Read state:** opening a chat calls `threads.markRead` when the thread is unread, as going to
+  the thread does; so does leaving it (Back, Escape, another thread). It changes bb's read state
+  and nothing of Switchboard's, so Switchboard treats the thread as one opened in bb's own view:
+  no longer unread, and not held under Still with you (a hold is for a thread opened from
+  Switchboard).
+- **Only the user moves the chat.** No event, hand-off or `bb thread open` opens, swaps or closes
+  it. It survives bb rebuilding the page (the window crossing 768px): a new page takes the chat of
+  a page still on screen, or one that went within 5 seconds.
 - **Why the map is still:** nothing is working or asking, or `motion` is off, or the system's
   Reduce motion is on. It still updates.
 - **Why the history is short after opening:** the server reads the event log only while a page
@@ -43,10 +65,16 @@ turns and spends no tokens.
   once a second, only while a page is visible and heartbeating (every 20s; it stops 50s after
   the last). The ledger is read every 20s. The canvas loop runs only while something moves.
 - **Settings:** `bb plugin config orbit set frontDesk <section>`, `ledgerFolder <path>`,
-  `motion true|false`.
+  `motion true|false`, `chatInOrbit true|false`.
 - **Themes:** colours come from `--orbit-*` variables, falling back to Mixtape's `--mx-lcd*`
   (a black LCD) and then bb's tokens. `--orbit-lcd` set to anything turns on the LCD look.
 - **Code:** the event rules are in `src/model.ts`, the layout in `src/layout.ts`, the drawing in
   `src/scene.ts`. Switchboard's turn-origin, busy, front-desk and ledger rules are copied into
   `src/rules.ts` (bb won't build an import from outside the plugin's folder); `rules.test.ts`
-  fails when the copy and Switchboard's source disagree.
+  fails when the copy and Switchboard's source disagree. The chat's state is `src/chat.ts`; its
+  link rules (`threadIdFromHref`, `workspaceFileFromHref`, the Threads card row lookup) are
+  Switchboard's `src/slideout.ts` copied into `src/links.ts`, with `links.test.ts` as the drift
+  test.
+- **A thread link in the chat opens a pane instead:** Pane Keeper before 0.4.1 caught thread
+  links in any chat; 0.4.1 leaves chats inside a plugin's page alone
+  (`bb plugin update pane-keeper`).
