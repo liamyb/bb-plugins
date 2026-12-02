@@ -11,8 +11,12 @@ import {
   chainWanted,
   asksWanted,
   hasUnread,
+  OPENED_ELSEWHERE_EVENT,
+  OPENED_INPUT_MS,
   holdThread,
   holdsOnOpen,
+  openedElsewhere,
+  opensAsYours,
   judge,
   judgedOrigins,
   ledgerFileName,
@@ -613,6 +617,27 @@ test("opening a reply holds it, and so does a failed turn, but not a question, F
   assert.equal(holdsOnOpen("working", null), false);
   assert.equal(holdsOnOpen("held", null), false);
   assert.equal(holdsOnOpen(null, null), false);
+});
+
+test("a chat opened on another plugin's page names its thread, and nothing else is taken", () => {
+  assert.equal(OPENED_ELSEWHERE_EVENT, "switchboard:thread-opened");
+  assert.equal(openedElsewhere({ threadId: "thr_abc123" }), "thr_abc123");
+  assert.equal(openedElsewhere({ threadId: "thr_abc123", source: "orbit" }), "thr_abc123");
+  assert.equal(openedElsewhere({ threadId: "abc" }), null);
+  assert.equal(openedElsewhere({ threadId: 7 }), null);
+  assert.equal(openedElsewhere({}), null);
+  assert.equal(openedElsewhere("thr_abc123"), null);
+  assert.equal(openedElsewhere(null), null);
+  assert.equal(openedElsewhere(undefined), null);
+});
+
+test("an opened-elsewhere event only counts just after your own click or key press", () => {
+  assert.equal(opensAsYours(0), true);
+  assert.equal(opensAsYours(40), true);
+  assert.equal(opensAsYours(OPENED_INPUT_MS), true);
+  assert.equal(opensAsYours(OPENED_INPUT_MS + 1), false);
+  assert.equal(opensAsYours(60_000), false);
+  assert.equal(opensAsYours(-5), false);
 });
 
 test("a hold keeps when you first opened it", () => {

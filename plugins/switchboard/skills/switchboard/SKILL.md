@@ -85,6 +85,17 @@ thread:
   list has loaded. Held threads' turns are read even when idle and read (`turnsWanted`), so a
   reply sent from another window or the phone still clears it. The row's × removes the hold.
   Not in the rail badge. Off with `stillWithYou`.
+- **Opened elsewhere (0.2.12):** another plugin's page can show a thread's chat too (Orbit 0.2.1
+  opens one beside its map), and a thread opened there is treated as one opened from Waiting.
+  That plugin fires `switchboard:thread-opened` on `window` (`OPENED_ELSEWHERE_EVENT`, detail
+  `{ threadId }`, read by `openedElsewhere`) just before it marks the thread read, while the row
+  still has its group. `useOpenedElsewhere`, run under the overlay so it works in every window
+  whether or not the page is showing, holds the thread by `holdsOnOpen` on its current group
+  (when `stillWithYou` is on) and marks it seen, as `readThread` does; it doesn't call
+  `markRead`, which is the other plugin's job. It acts only when `opensAsYours` passes: a
+  pointerdown, keydown or focus in that window within 1.5s (`inputState.lastAt`), so nothing an
+  agent does can hold a thread or take one out of Updates. With the debug log on, each one logs
+  `opened elsewhere` with the thread, its group and whether it was held.
 - **The × on Updates and FYI rows** (18 Nov) marks the thread read without opening it: the seen
   map at its attention time, and bb's read state when it's unread there. It doesn't hold it, and
   it drops the open chat's kept place, so the row goes until the thread next finishes a turn.

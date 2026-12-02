@@ -806,6 +806,36 @@ export function holdsOnOpen(group: WaitingGroup | null, asking: WaitingRow["aski
   return group === "asking" && asking !== null && asking !== "question";
 }
 
+/**
+ * A thread's chat opened somewhere other than Switchboard. Another plugin's
+ * page can show bb's chat too (Orbit opens one beside its map), and a thread
+ * you open there should be held under Still with you just as one opened from
+ * Waiting is. That plugin says so with this event on `window`, detail
+ * `{ threadId }`, fired just before it marks the thread read, while the
+ * thread still has its place in Waiting. Without Switchboard nothing listens.
+ */
+export const OPENED_ELSEWHERE_EVENT = "switchboard:thread-opened";
+
+/** The thread an opened-elsewhere event names, or null for anything else. */
+export function openedElsewhere(detail: unknown): string | null {
+  if (typeof detail !== "object" || detail === null) return null;
+  const id = (detail as { threadId?: unknown }).threadId;
+  return typeof id === "string" && /^thr_[a-z0-9]+$/.test(id) ? id : null;
+}
+
+/** How long after your own click or key press an opened-elsewhere event counts as yours. */
+export const OPENED_INPUT_MS = 1500;
+
+/**
+ * Whether an opened-elsewhere event is your own doing. Only your clicks and
+ * key presses open a chat, so an event with no input in this window just
+ * before it came from something else, and is ignored: nothing an agent does
+ * puts a thread in Still with you, or takes one out of Updates.
+ */
+export function opensAsYours(msSinceInput: number): boolean {
+  return msSinceInput >= 0 && msSinceInput <= OPENED_INPUT_MS;
+}
+
 /** The held map with a thread held, keeping when you first opened it. */
 export function holdThread(
   held: Readonly<Record<string, number>>,

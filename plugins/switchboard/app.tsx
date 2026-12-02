@@ -112,8 +112,11 @@ import {
   findDesk,
   formatAgo,
   hasUnread,
+  OPENED_ELSEWHERE_EVENT,
   holdThread,
   holdsOnOpen,
+  openedElsewhere,
+  opensAsYours,
   judgedOrigins,
   ledgerFileName,
   ledgerFolder,
@@ -774,6 +777,40 @@ function useWaitingBadge(): ExperimentalBadge | null {
   return badgeFor(tally(rows));
 }
 
+/**
+ * A thread's chat opened on another plugin's page in this window (Orbit
+ * opens one beside its map). That plugin fires `OPENED_ELSEWHERE_EVENT` just
+ * before it marks the thread read, and the thread is treated as one opened
+ * from Waiting: held under Still with you by the same rule (`holdsOnOpen`),
+ * and seen, so a pane's finished flag doesn't keep it in Updates. Only just
+ * after your own click or key press in this window (`opensAsYours`), so
+ * nothing an agent does moves a thread. Runs in every window, under the
+ * overlay (`OpenedElsewhere`), as the page may not be showing.
+ */
+function useOpenedElsewhere(): void {
+  const { values } = useSettings();
+  const settings = parseSettings(values as Record<string, unknown> | undefined);
+  const { rows, byId } = useWaiting(settings.relaySections, null);
+  const latest = useRef({ rows, byId, hold: settings.stillWithYou });
+  latest.current = { rows, byId, hold: settings.stillWithYou };
+  useEffect(() => {
+    const onOpened = (event: Event) => {
+      const threadId = openedElsewhere((event as CustomEvent<unknown>).detail);
+      if (threadId === null || !opensAsYours(Date.now() - inputState.lastAt)) return;
+      const now = latest.current;
+      const thread = now.byId.get(threadId);
+      if (thread === undefined) return;
+      const row = now.rows.find((candidate) => candidate.id === threadId);
+      const held = now.hold && holdsOnOpen(row?.group ?? null, row?.asking ?? null);
+      if (held) stillStore.hold(threadId);
+      seenStore.mark(threadId, thread.latestAttentionAt, new Set(now.byId.keys()));
+      debugLog("opened elsewhere", { threadId, group: row?.group ?? null, held });
+    };
+    window.addEventListener(OPENED_ELSEWHERE_EVENT, onOpened);
+    return () => window.removeEventListener(OPENED_ELSEWHERE_EVENT, onOpened);
+  }, []);
+}
+
 function onPluginPage(): boolean {
   return window.location.pathname.startsWith("/plugins/");
 }
@@ -1329,6 +1366,13 @@ function Overlay() {
   );
   useRealtime(OPEN_CHANNEL, onOpenRequest);
 
+  // Chats opened on other plugins' pages in this window (Orbit's). Its own
+  // component, so the thread list changing redraws that and not all of this.
+  return <OpenedElsewhere />;
+}
+
+function OpenedElsewhere() {
+  useOpenedElsewhere();
   return null;
 }
 

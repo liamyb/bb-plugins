@@ -85,6 +85,12 @@ the "Please continue." bb sends when it retries after a usage limit don't count 
   what it needed. Now it moves here and stays until you send a message in it (from anywhere:
   the slide, a pane, your phone), dismiss it with ×, or archive it. A question isn't held,
   because it stays in Asking you until it's answered. Not counted on the rail icon.
+  A thread you open in [Orbit](../orbit/)'s chat beside its map is held the same way (Orbit
+  0.2.1 or later). Orbit tells Switchboard with a `switchboard:thread-opened` event on the
+  window, just before it marks the thread read, and Switchboard treats the thread as one opened
+  from Waiting. Any plugin that shows a chat on its own page can send the same event, with
+  `{ threadId }` as its detail. It only counts within a second and a half of your own click or
+  key press in that window, so nothing an agent does can move a thread.
 
 Each row has the thread's section on its second line, and how long ago it last finished.
 Clicking a row opens it in the slide and marks it read; it keeps its place until you close the
