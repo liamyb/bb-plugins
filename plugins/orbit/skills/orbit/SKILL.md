@@ -28,7 +28,9 @@ turns and spends no tokens. The chat it opens is bb's own and sends only what th
 - **Ring round a thread:** context window used, clockwise from the top; amber from 70%, red
   from 88%. Not drawn on children.
 - **Dotted lines from the desk:** today's ledger asks (`ledgerFolder`, read from the desk
-  thread's checkout), one line to each thread an ask went to, heavier with more asks.
+  thread's checkout), one line to each thread an ask went to, heavier with more asks. Since 0.2.2
+  (Switchboard 0.2.13's `parseLedger`), a `closed` line closes its ask rather than counting as
+  one, and a line the desk wrote twice counts once.
 - **Beside the map:** six readouts (working, asking you, tool calls a minute over five minutes,
   context tokens held by working threads, hand-offs today, desk asks today); Now (threads
   working, asking or failed, with model, who the turn is for, elapsed time, context bar and the

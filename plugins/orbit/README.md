@@ -67,7 +67,8 @@ bb plugin config orbit set chatInOrbit false
 - `frontDesk`: the section (name or id) whose pinned thread goes in the middle. With no pin, the
   section's newest thread. Empty: nothing in the middle.
 - `ledgerFolder`: where the front desk keeps its daily ledger (`2026-11-03.jsonl`, one ask a
-  line). A relative path is read from the desk thread's checkout. Empty: no dotted lines.
+  line). A relative path is read from the desk thread's checkout. Empty: no dotted lines. A line
+  closing an ask, or one the desk wrote twice, doesn't add to a line's weight.
 - `motion`: off draws the map still. It still follows bb live. Your system's Reduce motion
   setting does the same.
 - `chatInOrbit`: off sends a click to the thread itself, leaving Orbit, as before 0.2.0. Cmd-click

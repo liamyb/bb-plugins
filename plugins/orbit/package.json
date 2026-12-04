@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-orbit",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "A live map of every bb thread at work: sections as systems round the front desk, pulses for tool calls, comets for hand-offs.",

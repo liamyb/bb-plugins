@@ -78,6 +78,8 @@ const ledger = [
   "not json",
   "",
   '["a list"]',
+  '{"time":"10:00","ask":"stop the 06:00  notifications","closed":"Done"}',
+  '{"time":"10:05","ask":"Spaces round it","thread":"thr_def456","how":"owner"}',
 ].join("\n");
 
 const sections = [
@@ -160,10 +162,10 @@ test("the copy on its own: origins, the ledger and the desk", () => {
   assert.deepEqual(mine.originOf(turnRequests[7]), { kind: "maintenance" });
   assert.deepEqual(mine.originOf(turnRequests[1]), { kind: "automation" });
   assert.deepEqual(mine.parseLedger(ledger), [
-    { time: "08:25", ask: "Stop the 06:00 notifications", threadId: "thr_abc123" },
-    { time: "09:10", ask: "Spaces round it", threadId: "thr_def456" },
-    { time: "09:30", ask: "No thread yet", threadId: null },
-    { time: "09:40", ask: "A thread id that is not one", threadId: null },
+    { time: "08:25", ask: "Stop the 06:00 notifications", threadId: "thr_abc123", waiting: null, closed: "Done" },
+    { time: "09:10", ask: "Spaces round it", threadId: "thr_def456", waiting: null, closed: null },
+    { time: "09:30", ask: "No thread yet", threadId: null, waiting: null, closed: null },
+    { time: "09:40", ask: "A thread id that is not one", threadId: null, waiting: null, closed: null },
   ]);
   assert.equal(mine.findDesk(deskCases[3]!, sections, "Front desk"), "thr_2");
   assert.equal(mine.ledgerFolder("automation/ledger", "/work/"), "/work/automation/ledger");

@@ -199,14 +199,34 @@ export function findDesk(
   return best?.id ?? null;
 }
 
-/** One line of the front desk's ledger. */
+/**
+ * One ask in the front desk's ledger. The desk writes a line when it routes,
+ * spawns or answers an ask, and later a `closed` line with the same words
+ * when it's done, sent, dropped or handed on. An `answered here` line with
+ * `waiting` says the desk is waiting on you for it, until it's closed
+ * (automation/front-desk/PROMPT.md, "Ledger").
+ */
 export interface LedgerAsk {
   time: string;
   ask: string;
   threadId: string | null;
+  /** What the desk is waiting on you for, while it's open. */
+  waiting: string | null;
+  /** What happened, once a `closed` line with the same words has come. */
+  closed: string | null;
 }
 
-/** The ledger's lines, oldest first, dropping malformed ones. */
+/** An ask's words for matching a `closed` line: case and spacing don't count. */
+function sameAsk(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The ledger's asks, oldest first, dropping malformed lines. A `closed` line
+ * isn't an ask of its own: it closes every earlier open ask with the same
+ * words. A line repeating an open ask word for word, to the same thread, is
+ * the same ask logged twice, and is dropped.
+ */
 export function parseLedger(text: string): LedgerAsk[] {
   const asks: LedgerAsk[] = [];
   for (const line of text.split("\n")) {
@@ -219,11 +239,30 @@ export function parseLedger(text: string): LedgerAsk[] {
     }
     const entry = record(value);
     if (entry === null || typeof entry.ask !== "string" || entry.ask.trim().length === 0) continue;
+    const words = sameAsk(entry.ask);
+    if (typeof entry.closed === "string") {
+      const what = entry.closed.trim() || "Closed";
+      for (const ask of asks) if (ask.closed === null && sameAsk(ask.ask) === words) ask.closed = what;
+      continue;
+    }
     const thread = typeof entry.thread === "string" && /^thr_[a-z0-9]+$/.test(entry.thread) ? entry.thread : null;
+    // Only the desk's own "answered here" lines: other lines can carry a note
+    // of their own (the waiting guard's), and their thread's state says more.
+    const waiting =
+      entry.how === "answered here" && typeof entry.waiting === "string" && entry.waiting.trim().length > 0
+        ? entry.waiting.trim()
+        : null;
+    const twice = asks.find((ask) => ask.closed === null && ask.threadId === thread && sameAsk(ask.ask) === words);
+    if (twice !== undefined) {
+      twice.waiting ??= waiting;
+      continue;
+    }
     asks.push({
       time: typeof entry.time === "string" ? entry.time.trim() : "",
       ask: entry.ask.trim(),
       threadId: thread,
+      waiting,
+      closed: null,
     });
   }
   return asks;
