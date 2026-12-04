@@ -59,11 +59,15 @@ thread that needs a look, from bb's own state, with no agent turns:
 - **Asking you:** a pending question or approval, a queued message that didn't send, or a
   failed turn. A child thread shows here, under its parent's name, while it's waiting for an
   answer. Children show nowhere else, since their parent passes on what they find. So does a
-  thread whose unread reply asks you something: it ends on a question, has a form or buttons
-  to pick from, says `say "send"` (or `"OK"`, or `"Push it…"`), opens with "Still waiting on
-  you from my last reply", or ends by handing you a list ("Three things are still with you:").
-  A question inside a quoted draft doesn't count, since it's for whoever the draft goes to.
-  The second line says "Needs your answer" or "Waiting for your go-ahead".
+  thread whose latest reply asks you something, anywhere in it: a question put to you, a form
+  or buttons to pick from, `say "send"` (or `"OK"`, or `"Push it…"`), something for you to do
+  ("Run this in Terminal, then tell me", "Please sign in"), "Still waiting on you from my last
+  reply", or a closing list handed to you ("Three things are still with you:"). It stays there
+  until you send something in the thread, even once you've read it, so an ask that lands
+  while you're watching the chat isn't lost. A question or instruction inside a quoted draft
+  doesn't count, since it's for whoever the draft goes to, and nor does one that only might
+  need you ("If it still fails, reload the window"). The second line says "Needs your answer",
+  "Waiting for your go-ahead" or "Needs you to do something".
 - **Updates:** a thread with a finished turn you haven't read that asks you nothing, where at least one of those
   turns was yours: you sent the message, a child reported back, or another thread handed it on
   while working for you. A thread is working for you when it's in one of the `relaySections`
@@ -94,9 +98,17 @@ the "Please continue." bb sends when it retries after a usage limit don't count 
 
 Each row has the thread's section on its second line, and how long ago it last finished.
 Clicking a row opens it in the slide and marks it read; it keeps its place until you close the
-slide. "Open in a pane" from the row menu works as everywhere else. Updates and FYI rows have a
+slide, including when you follow a thread link and come back with ←, or the side panel slides
+out. "Open in a pane" from the row menu works as everywhere else. Updates and FYI rows have a
 × too: it marks the thread read without opening it, and without holding it in Still with you,
-so it's gone until the thread next finishes a turn.
+so it's gone until the thread next finishes a turn. So do Asking you rows, for when nothing's
+needed after all: the row goes until the thread finishes a turn that asks something new, so an
+agent repeating the same "Still waiting on you" line word for word doesn't bring it back. The
+one Asking you row without a × is bb's own pending question, since that thread is stopped
+until it's answered. A line saying something's still owed ("Still waiting on you from my last
+reply: …") stays dismissed until you send something in the thread, since agents reword it each
+turn. The count beside Waiting and the rail badge always match the Asking you and Updates
+groups.
 
 **What "haven't read" means.** bb's own unread state, plus one case bb can't see: bb marks any
 thread showing in a split pane read the moment it finishes, focused or not. So each window's
@@ -104,6 +116,8 @@ overlay remembers what the threads in its panes were doing, and a thread that fi
 you aren't looking at its pane (it's not the focused pane, or the window itself isn't focused)
 is reported to the server as finished. Focusing that pane, or opening the thread from
 Switchboard, clears it. These are Pane Attention's rules, with the window's own focus added.
+The chat open in Switchboard's slide counts as a pane too, in view whenever its window has
+focus, so a reply that lands there while you're in another window isn't lost either.
 
 **Who started a turn** comes from the thread's event log: bb records each message's initiator
 (you, another thread with its id, or a child's "completed" notice), and an automation's run
@@ -118,7 +132,10 @@ ledger for today exists (`askLedgerFolder`, one JSON line per ask with `time`, `
 `thread`), what it was asked today, newest first, with where each ask's thread is now: Asking
 you, Update, Still with you, FYI, Working, Read or Archived. A thread has one state however
 many asks went to it, so it shows at full strength on the thread's newest ask and faded on its
-older ones. It's re-read every minute while the view shows.
+older ones. When the desk writes a `closed` line for an ask, that ask shows Closed, faded,
+instead of a second row; a line the desk wrote twice shows once; and an ask the desk answered
+itself and is waiting on you for (`"waiting"`) shows Asking you until it's closed. It's
+re-read every minute while the view shows.
 
 **The rail badge.** Switchboard's rail icon shows the number of threads asking you plus
 updates, amber while any is asking, with the breakdown in its tooltip. It's worked out in every

@@ -45,6 +45,10 @@ import {
   type WaitingFacts,
   type WaitingInput,
   type WaitingRow,
+  canDismiss,
+  countedRows,
+  ledgerStatus,
+  parseDismissed,
 } from "./waiting.ts";
 
 function thread(id: string, extra: Partial<WaitingFacts> = {}): WaitingFacts {
@@ -499,9 +503,44 @@ test("the ledger reads one ask per line and skips the rest", () => {
     ].join("\n"),
   );
   assert.deepEqual(asks, [
-    { time: "09:15", ask: "ABC-123 needs an update", threadId: "thr_ledger0001" },
-    { time: "09:47", ask: "Catch-up", threadId: null },
+    { time: "09:15", ask: "ABC-123 needs an update", threadId: "thr_ledger0001", waiting: null, closed: null },
+    { time: "09:47", ask: "Catch-up", threadId: null, waiting: null, closed: null },
   ]);
+});
+
+test("4 Dec: a closed line closes its ask instead of showing as one, and a line logged twice shows once", () => {
+  const asks = parseLedger(
+    [
+      '{"time":"09:12","ask":"Why only 1 sign-up on 3 Dec","thread":"thr_desk0001","via":"","how":"answered here","waiting":"queue the refresh check"}',
+      '{"time":"09:15","ask":"why only 1 sign-up  on 3 Dec","closed":"Cleared; routed to the reporting thread"}',
+      '{"time":"09:15","ask":"Dashboard not refreshed","thread":"thr_report001","via":"","how":"owner"}',
+      '{"time":"09:40","ask":"Plugin bug","thread":"thr_hub00001","via":"","how":"owner"}',
+      '{"time":"09:40","ask":"Plugin bug","thread":"thr_hub00001","via":"","how":"owner"}',
+      '{"time":"09:41","ask":"Plugin bug","thread":"thr_owner001","via":"","how":"owner"}',
+      '{"time":"09:45","ask":"Owed: the draft","thread":"thr_desk0001","via":"","how":"answered here","waiting":"say send"}',
+      '{"time":"09:50","ask":"Waiting on you: old thread","thread":"thr_old00001","via":"waiting-guard","how":"owner","waiting":"its last reply says waiting on you"}',
+      '{"time":"10:00","ask":"Nothing matches this","closed":"dropped"}',
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    asks.map((ask) => [ask.time, ask.ask, ask.threadId, ask.waiting, ask.closed]),
+    [
+      ["09:12", "Why only 1 sign-up on 3 Dec", "thr_desk0001", "queue the refresh check", "Cleared; routed to the reporting thread"],
+      ["09:15", "Dashboard not refreshed", "thr_report001", null, null],
+      ["09:40", "Plugin bug", "thr_hub00001", null, null],
+      // Moved on to another thread: a line of its own.
+      ["09:41", "Plugin bug", "thr_owner001", null, null],
+      ["09:45", "Owed: the draft", "thr_desk0001", "say send", null],
+      // Not the desk's own line: its thread's state says more.
+      ["09:50", "Waiting on you: old thread", "thr_old00001", null, null],
+    ],
+  );
+  const rows = new Map<string, WaitingRow>();
+  const active = new Set(["thr_desk0001", "thr_report001", "thr_old00001"]);
+  assert.equal(ledgerStatus(asks[0]!, rows, active), "closed");
+  assert.equal(ledgerStatus(asks[4]!, rows, active), "asking");
+  assert.equal(ledgerStatus(asks[1]!, rows, active), "read");
+  assert.equal(ledgerStatus(asks[5]!, rows, new Set()), "archived");
 });
 
 test("the ledger path is today's file under the folder, relative to the checkout", () => {
@@ -751,33 +790,149 @@ test("17 Nov: a reply that asks you something is in Asking you; one that only te
   });
 });
 
-test("an asking reply stays in Asking you while it's open, then is held once you move on", () => {
+test("an asking reply stays in Asking you once it's read, until you send something in it", () => {
   const read = thread("q", { lastReadAt: 2_000, latestAttentionAt: 2_000 });
   const replyAsks = new Map([["q", "question" as const]]);
   assert.deepEqual(groups(buildWaiting(input([read], { replyAsks, keep: { id: "q", group: "asking" } }))), ["asking:q"]);
-  // Read and closed: not asking any more, unless it's held.
-  assert.deepEqual(groups(buildWaiting(input([read], { replyAsks }))), []);
-  assert.deepEqual(groups(buildWaiting(input([read], { replyAsks, held: { q: 2_000 } }))), ["held:q"]);
+  // Read and closed: still asking. Reading it isn't answering it.
+  assert.deepEqual(groups(buildWaiting(input([read], { replyAsks }))), ["asking:q"]);
+  // Held as well (opened from Asking you): Asking you comes first.
+  assert.deepEqual(groups(buildWaiting(input([read], { replyAsks, held: { q: 2_000 } }))), ["asking:q"]);
   assert.equal(holdsOnOpen("asking", "reply-question"), true);
   assert.equal(holdsOnOpen("asking", "reply-go-ahead"), true);
-  // Busy again: Working, whatever the last reply said.
+  assert.equal(holdsOnOpen("asking", "reply-action"), true);
+  // You answered: the thread's busy, then its next reply is judged afresh.
   assert.deepEqual(groups(buildWaiting(input([thread("q", { status: "active" })], { replyAsks }))), ["working:q"]);
+  assert.deepEqual(
+    groups(buildWaiting(input([thread("q", { lastReadAt: 3_000, latestAttentionAt: 3_000 })], { replyAsks: new Map([["q", null]]) }))),
+    [],
+  );
 });
 
-test("the replies read are unread, idle, top-level and not already asking", () => {
-  const wanted = asksWanted(
-    [
-      thread("read"),
-      thread("unread", { latestAttentionAt: 2_000 }),
-      thread("busy", { status: "active", latestAttentionAt: 2_000 }),
-      thread("pending", { hasPendingInteraction: true, latestAttentionAt: 2_000 }),
-      thread("child", { parentThreadId: "unread", latestAttentionAt: 2_000 }),
-      thread("archived", { isArchived: true, latestAttentionAt: 2_000 }),
-    ],
-    new Set(),
-    {},
-  );
-  assert.deepEqual(wanted, [{ id: "unread", key: "2000" }]);
+test("4 Dec: a reply that asks, read while you watched it land, is still Asking you", () => {
+  // It finished at 1_000 and bb marked it read 132ms later, because it was the
+  // open chat. It was never unread, so before 0.2.13 it was never anywhere.
+  const watched = thread("draft", { latestAttentionAt: 1_000, lastReadAt: 1_132 });
+  const todo = thread("login", { latestAttentionAt: 1_000, lastReadAt: 1_500 });
+  const replyAsks = new Map([
+    ["draft", "go-ahead" as const],
+    ["login", "action" as const],
+  ]);
+  const rows = buildWaiting(input([watched, todo], { replyAsks }));
+  assert.deepEqual(groups(rows).sort(), ["asking:draft", "asking:login"]);
+  assert.equal(rows.find((row) => row.id === "draft")!.asking, "reply-go-ahead");
+  assert.equal(rows.find((row) => row.id === "login")!.asking, "reply-action");
+  assert.deepEqual(badgeFor(tally(rows)), {
+    count: 2,
+    tone: "warning",
+    label: "Switchboard: 2 threads asking you",
+  });
+});
+
+test("the replies read are idle, top-level and not already asking, read or not", () => {
+  const wanted = asksWanted([
+    thread("read"),
+    thread("unread", { latestAttentionAt: 2_000 }),
+    thread("busy", { status: "active", latestAttentionAt: 2_000 }),
+    thread("pending", { hasPendingInteraction: true, latestAttentionAt: 2_000 }),
+    thread("child", { parentThreadId: "unread", latestAttentionAt: 2_000 }),
+    thread("archived", { isArchived: true, latestAttentionAt: 2_000 }),
+  ]);
+  assert.deepEqual(wanted, [
+    { id: "read", key: "1000" },
+    { id: "unread", key: "2000" },
+  ]);
+});
+
+test("× on Asking you: put away until a new turn, and a repeated ask stays put away", () => {
+  const replyAsks = new Map([["q", { kind: "question" as const, key: "k1", repeat: false }]]);
+  const asked = thread("q", { lastReadAt: 2_000, latestAttentionAt: 2_000 });
+  // Dismissed at its attention time: gone.
+  assert.deepEqual(groups(buildWaiting(input([asked], { replyAsks, dismissed: { q: { at: 2_000, key: "k1" } } }))), []);
+  // A new turn that asks the same thing word for word: still gone.
+  const again = thread("q", { lastReadAt: 3_000, latestAttentionAt: 3_000 });
+  assert.deepEqual(groups(buildWaiting(input([again], { replyAsks, dismissed: { q: { at: 2_000, key: "k1" } } }))), []);
+  // A new turn that asks something new: back.
+  const fresh = new Map([["q", { kind: "action" as const, key: "k2", repeat: false }]]);
+  assert.deepEqual(groups(buildWaiting(input([again], { replyAsks: fresh, dismissed: { q: { at: 2_000, key: "k1" } } }))), ["asking:q"]);
+  // Unread when dismissed is impossible from the page (× marks it read), but a
+  // dismissed ask that's somehow unread falls through to Updates, not nowhere.
+  const unread = thread("q", { lastReadAt: 1_000, latestAttentionAt: 2_000 });
+  assert.deepEqual(groups(buildWaiting(input([unread], { replyAsks, dismissed: { q: { at: 2_000, key: "k1" } } }))), ["reply:q"]);
+  // bb's reasons: a failed turn can be put away until the next turn; bb's own pending question can't.
+  const failed = thread("f", { status: "error", latestAttentionAt: 2_000, lastReadAt: 2_000 });
+  assert.deepEqual(groups(buildWaiting(input([failed], { dismissed: { f: { at: 2_000, key: "" } } }))), []);
+  assert.deepEqual(groups(buildWaiting(input([thread("f", { status: "error", latestAttentionAt: 2_500, lastReadAt: 2_500 })], { dismissed: { f: { at: 2_000, key: "" } } }))), ["asking:f"]);
+  const pending = thread("p", { hasPendingInteraction: true, latestAttentionAt: 2_000 });
+  assert.deepEqual(groups(buildWaiting(input([pending], { dismissed: { p: { at: 2_000, key: "" } } }))), ["asking:p"]);
+});
+
+test("review 4 Dec: a dismissed still-owed line stays away, reworded, until you send something", () => {
+  const owed = (key: string) => new Map([["q", { kind: "question" as const, key, repeat: true }]]);
+  const dismissed = { q: { at: 2_000, key: "k1", untilReply: true } };
+  // Three more turns from the desk and an automation, each rewording it: still away.
+  const later = thread("q", { lastReadAt: 5_000, latestAttentionAt: 5_000 });
+  const others = new Map<string, TurnSegment[]>([["q", [{ ...done(5_000, { kind: "automation" } as const), startedAt: 4_000 }]]]);
+  assert.deepEqual(groups(buildWaiting(input([later], { replyAsks: owed("k9"), dismissed, turns: others }))), []);
+  // You sent something after dismissing it, and the reply still says it's owed: back.
+  const yours = new Map<string, TurnSegment[]>([["q", [{ ...done(5_000, you), startedAt: 4_000, youAt: 4_000 }]]]);
+  assert.deepEqual(groups(buildWaiting(input([later], { replyAsks: owed("k9"), dismissed, turns: yours }))), ["asking:q"]);
+  // Its turns are read while it's put away, to see when you reply.
+  assert.deepEqual(turnsWanted([thread("q")], new Set(), {}, {}, dismissed), [{ id: "q", key: "1000:idle" }]);
+  assert.deepEqual(parseDismissed(JSON.stringify({ thr_a: { at: 5, key: "x", untilReply: true }, thr_b: { at: 6 }, bad: { at: 1 } })), {
+    thr_a: { at: 5, key: "x", untilReply: true },
+    thr_b: { at: 6, key: "" },
+  });
+});
+
+test("review 4 Dec: an ask beats Working when only background work is left", () => {
+  const replyAsks = new Map([["q", "go-ahead" as const]]);
+  const background = thread("q", { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1 } });
+  assert.deepEqual(groups(buildWaiting(input([background], { replyAsks }))), ["asking:q"]);
+  assert.deepEqual(asksWanted([background]), [{ id: "q", key: "1000" }]);
+  // A turn running: Working, and nothing read yet.
+  const running = thread("q", { status: "active" });
+  assert.deepEqual(groups(buildWaiting(input([running], { replyAsks }))), ["working:q"]);
+  assert.deepEqual(asksWanted([running]), []);
+  // No ask: background work is Working, as before.
+  assert.deepEqual(groups(buildWaiting(input([background]))), ["working:q"]);
+});
+
+test("review 4 Dec: a child of a hidden parent is top-level in every rule", () => {
+  const threads = [thread("p", { isHidden: true }), thread("kid", { parentThreadId: "p", latestAttentionAt: 2_000 })];
+  assert.deepEqual(asksWanted(threads), [{ id: "kid", key: "2000" }]);
+  assert.deepEqual(turnsWanted(threads, new Set(), {}).map((entry) => entry.id), ["kid"]);
+  assert.deepEqual(groups(buildWaiting(input(threads))), ["reply:kid"]);
+});
+
+test("review 4 Dec: Today's asks shows a hub as asking while its child asks you", () => {
+  const rows = new Map<string, WaitingRow>([
+    ["thr_kid", { id: "thr_kid", group: "asking", verdict: { kind: "unknown" }, parentId: "thr_hub", asking: "question", attentionAt: 1 }],
+  ]);
+  assert.equal(askStatus("thr_hub", rows, new Set(["thr_hub", "thr_kid"])), "asking");
+  assert.equal(askStatus("thr_other", rows, new Set(["thr_other"])), "read");
+});
+
+test("which rows have a ×", () => {
+  assert.equal(canDismiss({ group: "asking", asking: "reply-question" }), true);
+  assert.equal(canDismiss({ group: "asking", asking: "reply-go-ahead" }), true);
+  assert.equal(canDismiss({ group: "asking", asking: "reply-action" }), true);
+  assert.equal(canDismiss({ group: "asking", asking: "failed" }), true);
+  assert.equal(canDismiss({ group: "asking", asking: "queued-failed" }), true);
+  assert.equal(canDismiss({ group: "asking", asking: "question" }), false);
+  assert.equal(canDismiss({ group: "reply", asking: null }), true);
+  assert.equal(canDismiss({ group: "fyi", asking: null }), true);
+  assert.equal(canDismiss({ group: "held", asking: null }), true);
+  assert.equal(canDismiss({ group: "working", asking: null }), false);
+});
+
+test("4 Dec: the count keeps a read ask that's the open chat, and drops a read Update kept open", () => {
+  const ask: WaitingRow = { id: "a", group: "asking", verdict: { kind: "unknown" }, parentId: null, asking: "reply-question", attentionAt: 1 };
+  const other: WaitingRow = { ...ask, id: "b" };
+  const update: WaitingRow = { id: "u", group: "reply", verdict: { kind: "reply" }, parentId: null, asking: null, attentionAt: 1 };
+  assert.equal(tally(countedRows([ask, other], "a")).asking, 2);
+  assert.equal(tally(countedRows([ask, update], "u")).replies, 0);
+  assert.equal(tally(countedRows([ask, update], null)).replies, 1);
 });
 
 test("Today's asks shows a thread's state once, on its newest ask", () => {

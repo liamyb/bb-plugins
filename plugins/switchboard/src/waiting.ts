@@ -8,8 +8,13 @@
  * - Asking you: a pending question or approval, a failed queued message or a
  *   failed turn. A child thread shows here and nowhere else, and only while
  *   it's waiting for an answer, since its parent relays everything else. So
- *   does a top-level thread whose unread reply asks you something: a question,
- *   a form, or a draft waiting for your "send" (src/asks.ts).
+ *   does a top-level thread whose latest reply asks you something: a question,
+ *   a form, a draft waiting for your "send", or something for you to do
+ *   (src/asks.ts). It stays there, read or not, until you send something in
+ *   it, since you can read an ask while it lands and still owe the answer.
+ *   Its × (on everything here but bb's own pending question) puts it away
+ *   until the thread finishes another turn, and that turn's reply has to ask
+ *   something new: the same ask repeated word for word stays put away.
  * - Updates: a top-level thread with a finished turn you haven't read, where
  *   at least one of those turns was yours: you sent it, a child reported back
  *   (the thread passes that on to you), or another thread handed it on while
@@ -44,8 +49,8 @@
  * Pure, so it can be tested without bb.
  */
 
-import type { ReplyAsk } from "./asks.ts";
-import { isBusy, isWaitingOnUser, stepMemory, type MemoryMap, type ThreadFacts } from "./current.ts";
+import type { AskRead, ReplyAsk } from "./asks.ts";
+import { isBusy, isTurnRunning, isWaitingOnUser, stepMemory, type MemoryMap, type ThreadFacts } from "./current.ts";
 
 export type WaitingGroup = "asking" | "reply" | "held" | "fyi" | "working";
 
@@ -447,10 +452,10 @@ export interface WaitingRow {
   parentId: string | null;
   /**
    * Why it's asking, for the Asking you group: bb's own pending question, a
-   * message that didn't send, a failed turn, or an unread reply that asks you
-   * a question or waits for your go-ahead.
+   * message that didn't send, a failed turn, or a reply that asks you a
+   * question, waits for your go-ahead or needs you to do something.
    */
-  asking: "question" | "queued-failed" | "failed" | "reply-question" | "reply-go-ahead" | null;
+  asking: "question" | "queued-failed" | "failed" | "reply-question" | "reply-go-ahead" | "reply-action" | null;
   attentionAt: number;
 }
 
@@ -467,8 +472,110 @@ export interface WaitingInput {
   keep: { id: string; group: WaitingGroup } | null;
   /** Still with you: the threads you opened and haven't replied in, with when you opened each. */
   held?: Readonly<Record<string, number>>;
-  /** What each unread thread's latest reply asks of you, where it's been read (src/asks.ts). */
-  replyAsks?: ReadonlyMap<string, ReplyAsk | null>;
+  /** What each idle thread's latest reply asks of you, where it's been read (src/asks.ts). */
+  replyAsks?: ReadonlyMap<string, ReplyAsk | AskRead | null>;
+  /** Asking you rows you've dismissed with ×. */
+  dismissed?: Readonly<Record<string, Dismissal>>;
+}
+
+/**
+ * An Asking you row put away with ×: the thread's attention time then, and
+ * the key of the ask it was showing ("" for bb's own reasons, a failed turn
+ * or a message that didn't send).
+ */
+export interface Dismissal {
+  at: number;
+  key: string;
+  /**
+   * A line saying something's still owed (`AskRead.repeat`): put away until
+   * you send something in the thread, as agents repeat these reworded.
+   */
+  untilReply?: boolean;
+}
+
+/** The dismissed map as saved, dropping anything malformed. */
+export function parseDismissed(raw: string | null): Record<string, Dismissal> {
+  if (raw === null) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  const out: Record<string, Dismissal> = {};
+  const entries = record(value);
+  if (entries === null || Array.isArray(value)) return out;
+  for (const [id, entry] of Object.entries(entries)) {
+    const fields = record(entry);
+    if (!/^thr_[a-z0-9]+$/.test(id) || fields === null) continue;
+    if (typeof fields.at !== "number" || !Number.isFinite(fields.at)) continue;
+    out[id] = {
+      at: fields.at,
+      key: typeof fields.key === "string" ? fields.key : "",
+      ...(fields.untilReply === true ? { untilReply: true } : {}),
+    };
+  }
+  return out;
+}
+
+/** The dismissed map with one more, dropping threads no longer active. */
+export function dismissAsk(
+  dismissed: Readonly<Record<string, Dismissal>>,
+  threadId: string,
+  dismissal: Dismissal,
+  activeIds: ReadonlySet<string>,
+): Record<string, Dismissal> {
+  const out: Record<string, Dismissal> = {};
+  for (const [id, entry] of Object.entries(dismissed)) if (activeIds.has(id)) out[id] = entry;
+  out[threadId] = dismissal;
+  return out;
+}
+
+/**
+ * Whether a dismissed ask is still put away. A still-owed line: until you've
+ * sent something in the thread since. Anything else: until the thread's
+ * attention time moves on and its reply asks something new (a different key).
+ */
+export function stillDismissed(
+  dismissal: Dismissal | undefined,
+  attentionAt: number,
+  key: string,
+  repliedSinceDismissal = false,
+): boolean {
+  if (dismissal === undefined) return false;
+  if (dismissal.untilReply === true) return !repliedSinceDismissal;
+  if (attentionAt <= dismissal.at) return true;
+  return dismissal.key !== "" && dismissal.key === key;
+}
+
+function asAskRead(value: ReplyAsk | AskRead | null | undefined): AskRead | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === "string" ? { kind: value, key: "", repeat: false } : value;
+}
+
+/** The threads a Waiting rule treats as top-level parents: visible and active. */
+function listedIds(threads: readonly WaitingFacts[]): Set<string> {
+  return new Set(threads.filter((thread) => !thread.isHidden && !thread.isArchived).map((thread) => thread.id));
+}
+
+/**
+ * Whether a row has a ×. Updates, FYI and Still with you, and Asking you
+ * for anything but bb's own pending question: that one stops the thread
+ * until it's answered, so putting it away would leave the thread stuck
+ * where you can't see it.
+ */
+export function canDismiss(row: Pick<WaitingRow, "group" | "asking">): boolean {
+  if (row.group === "reply" || row.group === "fyi" || row.group === "held") return true;
+  return row.group === "asking" && row.asking !== null && row.asking !== "question";
+}
+
+/**
+ * The rows the counts are made from: the open chat's row is left out once
+ * it's read, when it's only listed because it's open (an Update or FYI kept
+ * in place). An ask stays counted, read or not, as it stays listed.
+ */
+export function countedRows(rows: readonly WaitingRow[], readNowId: string | null): WaitingRow[] {
+  return rows.filter((row) => row.id !== readNowId || (row.group !== "reply" && row.group !== "fyi"));
 }
 
 function attentionOf(thread: WaitingFacts): number {
@@ -502,15 +609,24 @@ function askingReason(thread: WaitingFacts, child: boolean): WaitingRow["asking"
 export function buildWaiting(input: WaitingInput): WaitingRow[] {
   const { threads, finishedInPanes, seen, turns, isRelay, keep } = input;
   const held = input.held ?? {};
-  const replyAsks = input.replyAsks ?? new Map<string, ReplyAsk | null>();
+  const replyAsks = input.replyAsks ?? new Map<string, ReplyAsk | AskRead | null>();
+  const dismissed = input.dismissed ?? {};
   const visible = threads.filter((thread) => !thread.isHidden && !thread.isArchived);
-  const ids = new Set(visible.map((thread) => thread.id));
+  const ids = listedIds(threads);
   const rows: WaitingRow[] = [];
   for (const thread of visible) {
     const child = thread.parentThreadId !== null && ids.has(thread.parentThreadId);
     const base = { id: thread.id, attentionAt: attentionOf(thread) };
     const asking = askingReason(thread, child);
-    if (asking !== null) {
+    const dismissal = dismissed[thread.id];
+    const putAway = (key: string) =>
+      stillDismissed(
+        dismissal,
+        base.attentionAt,
+        key,
+        dismissal !== undefined && repliedSince(turns.get(thread.id) ?? [], dismissal.at),
+      );
+    if (asking !== null && !(asking !== "question" && putAway(""))) {
       rows.push({
         ...base,
         group: "asking",
@@ -522,7 +638,11 @@ export function buildWaiting(input: WaitingInput): WaitingRow[] {
     }
     if (child) continue;
     const segments = turns.get(thread.id) ?? [];
-    if (isBusy(thread)) {
+    const ask = asAskRead(replyAsks.get(thread.id));
+    // Busy, but only with background work after the turn finished: a reply
+    // that asks you something still comes first.
+    const asksFirst = ask !== null && !isTurnRunning(thread) && !putAway(ask.key);
+    if (isBusy(thread) && !asksFirst) {
       rows.push({
         ...base,
         group: "working",
@@ -534,16 +654,16 @@ export function buildWaiting(input: WaitingInput): WaitingRow[] {
     }
     const unread = hasUnread(thread, finishedInPanes, seen);
     const kept = keep !== null && keep.id === thread.id ? keep.group : null;
-    const ask = replyAsks.get(thread.id) ?? null;
-    if (ask !== null && (unread || kept === "asking")) {
-      // The reply asks you something: Asking you, and it stays there while
-      // it's open.
+    if (ask !== null && !putAway(ask.key)) {
+      // The reply asks you something: Asking you, read or not, until you
+      // send something in it. Reading it isn't answering it, and a thread you
+      // were watching when it finished was never unread at all.
       rows.push({
         ...base,
         group: "asking",
         verdict: { kind: "unknown" },
         parentId: null,
-        asking: ask === "go-ahead" ? "reply-go-ahead" : "reply-question",
+        asking: ask.kind === "go-ahead" ? "reply-go-ahead" : ask.kind === "action" ? "reply-action" : "reply-question",
       });
     } else if (unread || (kept !== null && kept !== "held")) {
       const verdict = unreadVerdict(segments, thread.lastReadAt, isRelay);
@@ -573,15 +693,21 @@ export function turnsWanted(
   finishedInPanes: ReadonlySet<string>,
   seen: Readonly<Record<string, number>>,
   held: Readonly<Record<string, number>> = {},
+  dismissed: Readonly<Record<string, Dismissal>> = {},
 ): { id: string; key: string }[] {
-  const ids = new Set(threads.map((thread) => thread.id));
+  const ids = listedIds(threads);
   const out: { id: string; key: string }[] = [];
   for (const thread of threads) {
     if (thread.isHidden || thread.isArchived) continue;
     if (thread.parentThreadId !== null && ids.has(thread.parentThreadId)) continue;
     const busy = isBusy(thread);
-    // Still with you: its turns say whether you've replied since.
-    const wanted = busy || hasUnread(thread, finishedInPanes, seen) || held[thread.id] !== undefined;
+    // Still with you, or an ask put away until you reply: its turns say
+    // whether you've replied since.
+    const wanted =
+      busy ||
+      hasUnread(thread, finishedInPanes, seen) ||
+      held[thread.id] !== undefined ||
+      dismissed[thread.id]?.untilReply === true;
     if (!wanted) continue;
     out.push({ id: thread.id, key: `${attentionOf(thread)}:${busy ? "busy" : "idle"}` });
   }
@@ -590,21 +716,19 @@ export function turnsWanted(
 
 /**
  * The threads whose latest reply the view reads, to tell one that asks you
- * something from an update: unread, idle, top-level threads that aren't
- * already asking. The key changes when there's something new to read.
+ * something from an update: idle, top-level threads that aren't already
+ * asking, read or not, since a read ask is still owed until you answer it.
+ * The key changes when there's something new to read.
  */
-export function asksWanted(
-  threads: readonly WaitingFacts[],
-  finishedInPanes: ReadonlySet<string>,
-  seen: Readonly<Record<string, number>>,
-): { id: string; key: string }[] {
-  const ids = new Set(threads.map((thread) => thread.id));
+export function asksWanted(threads: readonly WaitingFacts[]): { id: string; key: string }[] {
+  const ids = listedIds(threads);
   const out: { id: string; key: string }[] = [];
   for (const thread of threads) {
     if (thread.isHidden || thread.isArchived) continue;
     if (thread.parentThreadId !== null && ids.has(thread.parentThreadId)) continue;
-    if (isBusy(thread) || askingReason(thread, false) !== null) continue;
-    if (!hasUnread(thread, finishedInPanes, seen)) continue;
+    // A running turn has nothing to read yet; background work after a
+    // finished turn doesn't stop its reply asking you something.
+    if (isTurnRunning(thread) || askingReason(thread, false) !== null) continue;
     out.push({ id: thread.id, key: String(attentionOf(thread)) });
   }
   return out;
@@ -694,14 +818,34 @@ export function stepPanes(
   return { memory: next, finished };
 }
 
-/** One line of the front desk's ledger. */
+/**
+ * One ask in the front desk's ledger. The desk writes a line when it routes,
+ * spawns or answers an ask, and later a `closed` line with the same words
+ * when it's done, sent, dropped or handed on. An `answered here` line with
+ * `waiting` says the desk is waiting on you for it, until it's closed
+ * (automation/front-desk/PROMPT.md, "Ledger").
+ */
 export interface LedgerAsk {
   time: string;
   ask: string;
   threadId: string | null;
+  /** What the desk is waiting on you for, while it's open. */
+  waiting: string | null;
+  /** What happened, once a `closed` line with the same words has come. */
+  closed: string | null;
 }
 
-/** The ledger's lines, oldest first, dropping malformed ones. */
+/** An ask's words for matching a `closed` line: case and spacing don't count. */
+function sameAsk(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The ledger's asks, oldest first, dropping malformed lines. A `closed` line
+ * isn't an ask of its own: it closes every earlier open ask with the same
+ * words. A line repeating an open ask word for word, to the same thread, is
+ * the same ask logged twice, and is dropped.
+ */
 export function parseLedger(text: string): LedgerAsk[] {
   const asks: LedgerAsk[] = [];
   for (const line of text.split("\n")) {
@@ -714,11 +858,30 @@ export function parseLedger(text: string): LedgerAsk[] {
     }
     const entry = record(value);
     if (entry === null || typeof entry.ask !== "string" || entry.ask.trim().length === 0) continue;
+    const words = sameAsk(entry.ask);
+    if (typeof entry.closed === "string") {
+      const what = entry.closed.trim() || "Closed";
+      for (const ask of asks) if (ask.closed === null && sameAsk(ask.ask) === words) ask.closed = what;
+      continue;
+    }
     const thread = typeof entry.thread === "string" && /^thr_[a-z0-9]+$/.test(entry.thread) ? entry.thread : null;
+    // Only the desk's own "answered here" lines: other lines can carry a note
+    // of their own (the waiting guard's), and their thread's state says more.
+    const waiting =
+      entry.how === "answered here" && typeof entry.waiting === "string" && entry.waiting.trim().length > 0
+        ? entry.waiting.trim()
+        : null;
+    const twice = asks.find((ask) => ask.closed === null && ask.threadId === thread && sameAsk(ask.ask) === words);
+    if (twice !== undefined) {
+      twice.waiting ??= waiting;
+      continue;
+    }
     asks.push({
       time: typeof entry.time === "string" ? entry.time.trim() : "",
       ask: entry.ask.trim(),
       threadId: thread,
+      waiting,
+      closed: null,
     });
   }
   return asks;
@@ -739,7 +902,7 @@ export function ledgerFolder(setting: string, checkoutPath: string | null): stri
   return `${checkoutPath.replace(/\/+$/, "")}/${folder.replace(/^\.\//, "")}`;
 }
 
-export type AskStatus = WaitingGroup | "read" | "archived" | "none";
+export type AskStatus = WaitingGroup | "read" | "archived" | "closed" | "none";
 
 export const ASK_STATUS_LABEL: Record<AskStatus, string> = {
   asking: "Asking you",
@@ -749,6 +912,7 @@ export const ASK_STATUS_LABEL: Record<AskStatus, string> = {
   working: "Working",
   read: "Read",
   archived: "Archived",
+  closed: "Closed",
   none: "",
 };
 
@@ -761,7 +925,23 @@ export function askStatus(
   if (threadId === null) return "none";
   const row = rows.get(threadId);
   if (row !== undefined) return row.group;
+  // A hub whose child is asking you: the child shows under it in Asking you.
+  for (const other of rows.values()) if (other.parentId === threadId) return "asking";
   return activeIds.has(threadId) ? "read" : "archived";
+}
+
+/**
+ * Where a ledger ask is now: closed once the desk has closed it; Asking you
+ * while the desk is waiting on you for it; otherwise wherever its thread is.
+ */
+export function ledgerStatus(
+  ask: Pick<LedgerAsk, "threadId" | "waiting" | "closed">,
+  rows: ReadonlyMap<string, WaitingRow>,
+  activeIds: ReadonlySet<string>,
+): AskStatus {
+  if (ask.closed !== null) return "closed";
+  if (ask.waiting !== null) return "asking";
+  return askStatus(ask.threadId, rows, activeIds);
 }
 
 /** The seen map as saved, dropping anything malformed. */

@@ -112,6 +112,14 @@ export function isBusy(thread: ThreadFacts): boolean {
   );
 }
 
+/**
+ * Whether a turn is running, as opposed to only background work (a workflow,
+ * a background agent or command) carrying on after the turn finished.
+ */
+export function isTurnRunning(thread: ThreadFacts): boolean {
+  return BUSY_STATUS.has(thread.status) || BUSY_RUNTIME.has(thread.runtimeStatus);
+}
+
 export function isWaitingOnUser(thread: ThreadFacts): boolean {
   return thread.hasPendingInteraction || WAITING_INDICATORS.has(thread.indicator);
 }

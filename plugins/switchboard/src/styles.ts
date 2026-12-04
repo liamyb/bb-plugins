@@ -400,6 +400,13 @@ export const CSS = `
   font-weight: 400;
   opacity: 0.4;
 }
+/* An ask the desk has closed: done, sent, dropped or handed on. */
+.sb-ask[data-closed] .sb-ask-text {
+  opacity: 0.55;
+}
+.sb-state[data-status="closed"] {
+  opacity: 0.55;
+}
 .sb-state[data-status="working"] {
   color: var(--foreground, var(--ink));
 }

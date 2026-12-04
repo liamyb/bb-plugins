@@ -36,16 +36,55 @@ thread:
 - **Asking you:** `hasPendingInteraction`, a `waiting-for-input` or `queued-failed` indicator,
   `error` status or an `unread-error` indicator. Children appear only here, and only while
   waiting on the user (pending interaction, `waiting-for-input` or `queued-failed`), labelled
-  "Under <parent>". Also an unread, idle, top-level thread whose latest reply asks the user
-  something (`src/asks.ts`, asking reason `reply-question` or `reply-go-ahead`): the last
-  `agentMessage` item before the newest `turn/completed` (`threads.events.list`, types
-  `item/completed` and `turn/completed`, 16 events, read once per attention time by `askStore`;
-  `asksWanted` says which threads). It asks when a ui block has a Form, Plan or Decision or a
-  Button with no action (a Send/Push/Post/Approve label makes it a go-ahead), the closing two
-  paragraphs say `say "…"` or hand things over ("still with you:", "your call."), the reply
-  has "Still waiting on you from my last reply", or the last paragraph has a question. Drafts
-  (blockquotes), quoted text, code and links are ignored. No message within reach: an Update.
-  It stays in Asking you while it's the open chat, then Still with you holds it.
+  "Under <parent>". Also an idle, top-level thread whose latest reply asks the user something,
+  read or not (`src/asks.ts`, asking reason `reply-question`, `reply-go-ahead` or, since 0.2.13,
+  `reply-action`, "Needs you to do something"): the last `agentMessage` item before the newest
+  `turn/completed` (`threads.events.list`, types `item/completed` and `turn/completed`, 16
+  events, read once per attention time by `askStore`; `asksWanted` says which threads). It
+  stays in Asking you until the user sends something in the thread, which starts a new turn
+  whose reply is judged afresh: reading it isn't answering it. Before 0.2.13 only unread
+  replies were read, so a thread that finished with an ask while it was the open chat (bb
+  marks it read at once, 132ms later on 4 Dec) was never unread and dropped out of Waiting.
+  The whole reply is read, not just the end, because asks often sit mid-reply with status
+  paragraphs after them. It asks when:
+  - a ui block has a Form, Plan or Decision, or a Button with no action (a
+    Send/Push/Post/Approve label makes it a go-ahead);
+  - the prose says `say "…"` (go-ahead) where it's addressed to the user: starting a sentence
+    or clause, after a bold label, or after "you", "or", "and", "then", "please" ("until you
+    say "send"", "or say "send" and I'll post it"), not a report of what something else says
+    ("the notes say "…"", "It'll say "…""); "Still waiting on you from my last reply"; or the
+    closing two paragraphs hand things over ("still with you:", "your call.");
+  - the last paragraph has a question, or any sentence is a question put to the user ("Shall
+    I…?", "Do you want…?", "Could you…?"), or "tell me/let me know which/whether/what…";
+  - something for the user to do (`reply-action`): a prose sentence that starts with an
+    instruction verb and an object ("Run this in Terminal", "Please sign in", "Paste the…"; a
+    bold label in front is skipped, so "**To get it back:** run this" counts), or a hand-back
+    anywhere ("then tell me", "let me know when/once", "once you've…, I'll…", "I need you
+    to").
+  Left out: drafts (blockquotes), quoted text, code and links; sentences that only might need
+  the user (starting If, When, To, Once, After, Before and so on: "If it still fails, reload
+  the window", "To undo it, run…"); "let me know if you'd like…"; tips ("Click X to open
+  it"); and instruction verbs in list items, which are usually the agent's own steps ("I'll:
+  1. Re-run the step"). Checked against 1,467 real replies on 4 Dec: 32 asks 0.2.12 missed,
+  each a real ask on reading, and nine of its false asks gone (reports of what something says,
+  "nothing is waiting on you"). No message within reach: an Update.
+  From the 4 Dec review (an independent read of the whole Waiting process):
+  - The reply read is `turnMessages` (40 events): every agent message of the newest finished
+    turn, passing over a turn that's only upkeep (a `/compact`, including `bb thread tell
+    --compact-first`'s, has just a `contextCompaction` item), so compacting a thread doesn't
+    wipe its ask. `readTurnAsk` reads the last message, and failing that a "Still waiting on
+    you from my last reply" line in an earlier one, since agents open a turn with it and then
+    work before their final message.
+  - Hand-overs ("waiting on you.", "still with you:") don't count after a negation ("Nothing
+    there is waiting on you", "no longer"), and "still with you" needs a colon or an "is"
+    ("The draft is still with you."), since "it moves to Still with you." names the group.
+  - The front desk's own "Still waiting on you here:" doesn't count: its items show in Today's
+    asks, and it opens nearly every desk reply.
+  - An idle thread that's busy only with background work (a workflow, agent or command after
+    the turn finished, `isTurnRunning` false) still shows its ask in Asking you, not Working.
+  - `askStore` keeps the attention time each reply was read at, and `useWaiting` only uses a
+    reading that matches the thread's current one, so a new turn's stale ask doesn't flash
+    amber while it's re-read; a failed read is retried after 10s.
 - **Working:** busy, by the same rule as the Panes view.
 - **Updates (group `reply`, formerly Replies) / FYI:** not busy, unread, and asking nothing. Unread is bb's `isUnread`, `latestAttentionAt` after
   `lastReadAt`, or the thread being in the server's `finishedThreadIds` (it finished in a pane
@@ -99,14 +138,49 @@ thread:
 - **The × on Updates and FYI rows** (18 Nov) marks the thread read without opening it: the seen
   map at its attention time, and bb's read state when it's unread there. It doesn't hold it, and
   it drops the open chat's kept place, so the row goes until the thread next finishes a turn.
-  Asking you and Working rows have no ×; they leave once answered or finished.
+- **The × on Asking you rows** (0.2.13, Liam's ask on 4 Dec after a 7-day-old ask he'd dealt
+  with elsewhere wouldn't go): every Asking you row but bb's own pending question (`canDismiss`
+  in `src/waiting.ts`; that one stops the thread, so hiding it would leave the thread stuck out
+  of sight). It does what the Updates × does, and also saves a `Dismissal` in localStorage
+  `bb-plugin-switchboard:dismissed-asks`: the row's attention time and, for a reply ask, the
+  ask's key (`readAsk` in `src/asks.ts`, a hash of the words that made it an ask: the buttons,
+  the line or the sentence). `stillDismissed` keeps it away until the attention time moves on
+  and the new reply asks something with a different key, so a stale "Still waiting on you…"
+  line repeated turn after turn stays away. A failed turn or a message that didn't send has no
+  key and comes back on the next turn. Entries for threads no longer active are dropped on the
+  next dismiss. Working rows have no ×. A still-owed line (`AskRead.repeat`: found by "Still
+  waiting on you from my last reply" or a closing hand-over) is dismissed `untilReply`: away
+  until you send something in the thread (`repliedSince` on its turns, which `turnsWanted`
+  keeps reading), because agents reword these each turn and a key wouldn't match (the review
+  found one thread repeating an ask over four turns in three wordings).
+- **Kept place:** the group each chat on the slide's trail was opened from is kept per thread
+  (`opened`, saved in `pageState.opened`), so ← back to a chat, or a remount when the side
+  panel slides out, gives it its place again; cleared when the slide closes. Before 0.2.13 one
+  `opened` value was lost on ← and on remount, and the chat dropped to Still with you or out of
+  the list while still open. Not yet seen live (the headless test couldn't follow a chip).
+- **The slide as a pane:** the page sets `slideStore` to the slide's thread, and the overlay in
+  the same window steps it like a pane (`stepPanes`, sessionStorage
+  `bb-plugin-switchboard:slide-memory`), in view whenever the window has focus, and adds any
+  that finished unwatched to `finishedThreadIds`. Untested live: it needs a thread to finish in
+  the slide of an unfocused window.
+- **Counts:** the count beside Waiting leaves out the open chat's row once it's read only when
+  it's an Update or FYI kept in place for being open (`countedRows`). Before 0.2.13 it left out
+  any read open chat, so with a read ask open it showed one fewer than Asking you listed.
 
 Today's asks: headed by today's front desk thread (below) with its status, then
 `<askLedgerFolder>/<YYYY-MM-DD>.jsonl` (local date), read with `files.read` every 60 seconds
 while the Waiting view shows. Relative folders resolve against the path of the
-`newChatEnvironmentId` environment. Each status is the thread's Waiting group, else Read
-(active) or Archived. `newestPerThread` marks each thread's newest ask; older asks to the same
-thread show its state faded (`data-repeat`).
+`newChatEnvironmentId` environment. `parseLedger` follows the desk's ledger rules
+(`automation/front-desk/PROMPT.md`, "Ledger"): a `{"ask","closed"}` line closes every earlier
+open ask with the same words (case and spacing ignored) and isn't a row of its own; a line
+repeating an open ask to the same thread is dropped (the desk sometimes logs one twice); `waiting`
+is kept only on `"how":"answered here"` lines (the waiting guard writes its own note on owner
+lines). `ledgerStatus`: Closed for a closed ask (faded, `data-closed`), Asking you for an open
+`waiting` one, else the thread's Waiting group, Asking you when one of its children is (a
+hub's helper with a pending question), else Read (active) or Archived. Before 0.2.13 a
+closed line showed as a second row with no status. `newestPerThread` marks each thread's newest
+open ask; older asks to the same thread show its state faded (`data-repeat`). The times are the
+desk's own; on 4 Dec they ran up to an hour ahead of the clock (passed to the bb tooling hub).
 
 ## Ask the desk and the usage gauge
 
@@ -340,6 +414,11 @@ window.
 
 ## Troubleshooting
 
+- A thread that asks something isn't in Asking you: read its latest reply with
+  `curl "http://127.0.0.1:38886/api/v1/threads/<id>/events?types=item/completed,turn/completed&order=desc&limit=16"`
+  and run the `agentMessage` text through `replyAsk` in `src/asks.ts`. A miss is a phrasing the
+  rules don't know yet; add it to `src/asks.test.ts` with neutral names and widen the rule.
+  On 0.2.12 or earlier, a reply read while it landed never showed at all (fixed in 0.2.13).
 - A thread isn't listed: check it's open in a pane of a bb window whose overlay is running
   (`bb plugin list` shows switchboard running), or pick All.
 - A thread is in FYI but should be a Reply: its unread turns all came from another thread

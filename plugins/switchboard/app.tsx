@@ -94,7 +94,7 @@ import {
   type RunMap,
   type WorkflowRun,
 } from "./src/current";
-import { FINAL_EVENT_LIMIT, FINAL_EVENT_TYPES, finalMessage, replyAsk, type ReplyAsk } from "./src/asks";
+import { FINAL_EVENT_LIMIT, FINAL_EVENT_TYPES, readTurnAsk, turnMessages, type AskRead } from "./src/asks";
 import { canSendToDesk, deskInput, sendBlocker, sentNote, type DeskAttachment } from "./src/ask";
 import { browserTarget, type BrowserTarget } from "./src/browser";
 import {
@@ -104,6 +104,12 @@ import {
   TURN_EVENT_LIMIT,
   TURN_EVENT_TYPES,
   askStatus,
+  canDismiss,
+  countedRows,
+  dismissAsk,
+  ledgerStatus,
+  parseDismissed,
+  type Dismissal,
   asksWanted,
   badgeFor,
   buildWaiting,
@@ -217,6 +223,8 @@ const KEYS = {
   view: "bb-plugin-switchboard:view",
   seen: "bb-plugin-switchboard:seen",
   stillWithYou: "bb-plugin-switchboard:still-with-you",
+  dismissed: "bb-plugin-switchboard:dismissed-asks",
+  slideMemory: "bb-plugin-switchboard:slide-memory",
   asksOpen: "bb-plugin-switchboard:asks-open",
   slideOut: "bb-plugin-switchboard:slide-out",
   panelFiles: "bb-plugin-switchboard:panel-files",
@@ -373,19 +381,22 @@ const turnStore = (() => {
 })();
 
 /**
- * What each unread thread's latest reply asks of you (src/asks.ts), read once
- * per attention time: a question, a go-ahead, or nothing (an update).
+ * What each idle thread's latest reply asks of you (src/asks.ts), read once
+ * per attention time: a question, a go-ahead, something to do, or nothing
+ * (an update).
  */
 const askStore = (() => {
-  const entries = new Map<string, { key: string; ask: ReplyAsk | null }>();
+  const entries = new Map<string, { key: string; ask: AskRead | null }>();
   const loading = new Map<string, string>();
   const listeners = new Set<Listener>();
-  let snapshot: ReadonlyMap<string, ReplyAsk | null> = new Map();
+  // With the attention time each was read at, so a reply that's since been
+  // followed by a new turn isn't shown while the new one is read.
+  let snapshot: ReadonlyMap<string, { key: string; ask: AskRead | null }> = new Map();
   const notify = () => {
-    snapshot = new Map([...entries].map(([id, entry]) => [id, entry.ask]));
+    snapshot = new Map(entries);
     for (const listener of listeners) listener();
   };
-  return {
+  const store = {
     subscribe(listener: Listener) {
       listeners.add(listener);
       return () => {
@@ -394,7 +405,8 @@ const askStore = (() => {
     },
     get: () => snapshot,
     ensure(sdk: Sdk, threadId: string, key: string) {
-      if (entries.get(threadId)?.key === key || loading.get(threadId) === key) return;
+      const busy = loading.get(threadId);
+      if (entries.get(threadId)?.key === key || busy === key || busy === `${key}:failed`) return;
       loading.set(threadId, key);
       sdk.threads.events
         .list({
@@ -405,15 +417,23 @@ const askStore = (() => {
         })
         .then((rows) => {
           if (loading.get(threadId) !== key) return;
-          entries.set(threadId, { key, ask: replyAsk(finalMessage(rows)) });
+          entries.set(threadId, { key, ask: readTurnAsk(turnMessages(rows)) });
           notify();
+          loading.delete(threadId);
         })
-        .catch(() => undefined)
-        .finally(() => {
-          if (loading.get(threadId) === key) loading.delete(threadId);
+        .catch(() => {
+          // Tried again shortly, rather than only when something else changes.
+          if (loading.get(threadId) !== key) return;
+          loading.set(threadId, `${key}:failed`);
+          window.setTimeout(() => {
+            if (loading.get(threadId) !== `${key}:failed`) return;
+            loading.delete(threadId);
+            store.ensure(sdk, threadId, key);
+          }, 10_000);
         });
     },
   };
+  return store;
 })();
 
 /**
@@ -595,6 +615,68 @@ const stillStore = (() => {
   };
 })();
 
+/**
+ * Asking you rows put away with × (src/waiting.ts `Dismissal`): each
+ * thread's attention time then, and the key of the ask it showed. localStorage,
+ * so every window agrees, and dropped for threads no longer active.
+ */
+const dismissStore = (() => {
+  let value: Record<string, Dismissal> | null = null;
+  const listeners = new Set<Listener>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== KEYS.dismissed) return;
+    value = parseDismissed(event.newValue);
+    notify();
+  };
+  return {
+    subscribe(listener: Listener) {
+      if (listeners.size === 0) window.addEventListener("storage", onStorage);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+      };
+    },
+    get(): Record<string, Dismissal> {
+      value ??= parseDismissed(readStorage("local", KEYS.dismissed));
+      return value;
+    },
+    dismiss(threadId: string, dismissal: Dismissal, activeIds: ReadonlySet<string>) {
+      value = dismissAsk(dismissStore.get(), threadId, dismissal, activeIds);
+      writeStorage("local", KEYS.dismissed, JSON.stringify(value));
+      notify();
+    },
+  };
+})();
+
+/**
+ * The thread in this window's slide, while the slide is open. The page sets
+ * it; the overlay in the same window treats it as one more pane, in view
+ * whenever the window has focus, so a thread that finishes in the slide while
+ * you're in another window counts as unread, as one in a pane does.
+ */
+const slideStore = (() => {
+  let threadId: string | null = null;
+  const listeners = new Set<Listener>();
+  return {
+    subscribe(listener: Listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: () => threadId,
+    set(next: string | null) {
+      if (next === threadId) return;
+      threadId = next;
+      for (const listener of listeners) listener();
+    },
+  };
+})();
+
 const NO_HOLDS: Readonly<Record<string, number>> = {};
 
 /**
@@ -663,7 +745,8 @@ function useWaiting(
   const finished = useMemo(() => new Set(summary.finishedThreadIds), [summary.finishedThreadIds]);
   const byId = useMemo(() => new Map(threads.map((thread) => [thread.id, thread])), [threads]);
 
-  const wantedKey = JSON.stringify(turnsWanted(threads, finished, seen, held));
+  const dismissed = useSyncExternalStore(dismissStore.subscribe, dismissStore.get);
+  const wantedKey = JSON.stringify(turnsWanted(threads, finished, seen, held, dismissed));
   useEffect(() => {
     for (const { id, key } of JSON.parse(wantedKey) as { id: string; key: string }[]) {
       turnStore.ensure(sdk, id, key);
@@ -672,14 +755,25 @@ function useWaiting(
   const turns = useSyncExternalStore(turnStore.subscribe, turnStore.get);
   const chainTurns = useSyncExternalStore(chainStore.subscribe, chainStore.get);
 
-  // Each unread reply, read to tell one that asks you something from an update.
-  const asksKey = JSON.stringify(asksWanted(threads, finished, seen));
+  // Each idle thread's latest reply, read to tell one that asks you something
+  // from an update. Read or not: an ask stays until you answer it.
+  const asksKey = JSON.stringify(asksWanted(threads));
   useEffect(() => {
     for (const { id, key } of JSON.parse(asksKey) as { id: string; key: string }[]) {
       askStore.ensure(sdk, id, key);
     }
   }, [sdk, asksKey]);
-  const replyAsks = useSyncExternalStore(askStore.subscribe, askStore.get);
+  const readAsks = useSyncExternalStore(askStore.subscribe, askStore.get);
+  // Only a reading of the thread's current reply: one from before its latest
+  // turn says nothing about now.
+  const replyAsks = useMemo(() => {
+    const out = new Map<string, AskRead | null>();
+    for (const { id, key } of JSON.parse(asksKey) as { id: string; key: string }[]) {
+      const entry = readAsks.get(id);
+      if (entry !== undefined && entry.key === key) out.set(id, entry.ask);
+    }
+    return out;
+  }, [readAsks, asksKey]);
 
   // Senders that aren't active threads: their section decides a relay.
   const unknownSenders = useMemo(() => {
@@ -762,8 +856,9 @@ function useWaiting(
         keep,
         held: stillHeld,
         replyAsks,
+        dismissed,
       }),
-    [threads, finished, seen, turns, isRelay, keep, stillHeld, replyAsks],
+    [threads, finished, seen, turns, isRelay, keep, stillHeld, replyAsks, dismissed],
   );
   return { status, threads, sections, byId, rows, summary, senders };
 }
@@ -826,9 +921,11 @@ const pageState: {
   selection: Selection;
   slideOpen: boolean;
   trail: string[];
+  /** Each chat on the slide's trail, with the Waiting group it was opened from. */
+  opened: Record<string, WaitingGroup>;
   /** Where you were reading in the slide's chat: how far above its end. */
   scroll: { threadId: string; fromBottom: number } | null;
-} = { mounted: 0, leftAt: null, selection: null, slideOpen: false, trail: [], scroll: null };
+} = { mounted: 0, leftAt: null, selection: null, slideOpen: false, trail: [], opened: {}, scroll: null };
 
 /** Within this of the end, a chat counts as read to the end: bb keeps it there. */
 const AT_END_PX = 48;
@@ -1265,10 +1362,24 @@ function Overlay() {
     paneMemory.current = step.memory;
     return step.finished;
   }, [panes, threads, windowFocused]);
-  const finishedKey = finished.join(",");
+  // The slide's thread, as a pane of its own (`slideStore`).
+  const slideThread = useSyncExternalStore(slideStore.subscribe, slideStore.get);
+  const slideMemory = useRef<MemoryMap | null>(null);
+  const slideFinished = useMemo(() => {
+    slideMemory.current ??= parseMemory(readStorage("session", KEYS.slideMemory));
+    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    const slide = slideThread === null ? [] : [{ threadId: slideThread, isFocused: true }];
+    const step = stepPanes(slideMemory.current, slide, byId, windowFocused);
+    slideMemory.current = step.memory;
+    return step.finished;
+  }, [slideThread, threads, windowFocused]);
+  const finishedKey = [...new Set([...finished, ...slideFinished])].sort().join(",");
   useEffect(() => {
     if (paneMemory.current !== null) {
       writeStorage("session", KEYS.paneMemory, serializeMemory(paneMemory.current));
+    }
+    if (slideMemory.current !== null) {
+      writeStorage("session", KEYS.slideMemory, serializeMemory(slideMemory.current));
     }
   }, [finishedKey]);
 
@@ -1590,6 +1701,7 @@ const ASKING_HINT: Record<NonNullable<WaitingRow["asking"]>, string> = {
   "queued-failed": "A queued message didn't send",
   "reply-question": "Needs your answer",
   "reply-go-ahead": "Waiting for your go-ahead",
+  "reply-action": "Needs you to do something",
   failed: "The last turn failed",
 };
 
@@ -1624,12 +1736,6 @@ function waitingHint(
   return parts.join(" · ");
 }
 
-/**
- * The groups whose rows have a ×. Each is there for something you only need to
- * read, so you can let it go without opening it. Asking you and Working leave
- * on their own once answered or finished.
- */
-const DISMISSABLE: ReadonlySet<WaitingGroup> = new Set(["reply", "fyi", "held"]);
 
 interface WaitingRowProps {
   row: WaitingRow;
@@ -1704,17 +1810,23 @@ function WaitingRowView({
             ) : null}
           </span>
         </button>
-        {DISMISSABLE.has(row.group) ? (
+        {canDismiss(row) ? (
           <button
             type="button"
             className="sb-icon-button sb-dismiss"
             aria-label={
-              row.group === "held" ? `Done with ${thread.displayTitle}` : `Mark ${thread.displayTitle} read`
+              row.group === "held"
+                ? `Done with ${thread.displayTitle}`
+                : row.group === "asking"
+                  ? `Nothing needed on ${thread.displayTitle}`
+                  : `Mark ${thread.displayTitle} read`
             }
             title={
               row.group === "held"
                 ? "Done with it: take it off this list"
-                : "Mark it read: take it off this list until it next finishes"
+                : row.group === "asking"
+                  ? "Nothing needed: take it off this list until it asks something new"
+                  : "Mark it read: take it off this list until it next finishes"
             }
             onClick={() => onDismiss(row.id)}
           >
@@ -1819,11 +1931,12 @@ interface TodaysAsksProps {
 function TodaysAsks({ asks, desk, rows, activeIds, open, onToggle, onOpen }: TodaysAsksProps) {
   const newestFirst = useMemo(() => [...asks].reverse(), [asks]);
   const deskStatus = desk === null ? null : askStatus(desk.id, rows, activeIds);
-  // A thread's state shows once, on its newest ask (or the desk line).
+  // A thread's state shows once, on its newest open ask (or the desk line).
+  // A closed or waiting ask says so itself, whatever its thread is doing.
   const newest = useMemo(
     () =>
       newestPerThread(
-        newestFirst.map((ask) => ask.threadId),
+        newestFirst.map((ask) => (ask.closed === null && ask.waiting === null ? ask.threadId : null)),
         desk !== null && deskStatus !== null ? [desk.id] : [],
       ),
     [newestFirst, desk, deskStatus],
@@ -1858,7 +1971,7 @@ function TodaysAsks({ asks, desk, rows, activeIds, open, onToggle, onOpen }: Tod
           </li>
         ) : null}
         {newestFirst.map((ask, index) => {
-          const status = askStatus(ask.threadId, rows, activeIds);
+          const status = ledgerStatus(ask, rows, activeIds);
           // An older ask to a thread whose state shows on a newer row: the same
           // state, faded.
           const repeat = newest[index] === false;
@@ -1871,7 +1984,8 @@ function TodaysAsks({ asks, desk, rows, activeIds, open, onToggle, onOpen }: Tod
                 type="button"
                 className="sb-ask"
                 disabled={threadId === null || status === "archived"}
-                title={ask.ask}
+                title={ask.closed !== null ? `${ask.ask}\nClosed: ${ask.closed}` : ask.waiting !== null ? `${ask.ask}\nWaiting on you: ${ask.waiting}` : ask.ask}
+                data-closed={ask.closed !== null ? "" : undefined}
                 aria-label={[ask.time, ask.ask, spoken].filter(Boolean).join(", ")}
                 onClick={() => {
                   if (threadId !== null) onOpen(threadId);
@@ -2794,31 +2908,47 @@ function SwitchboardPage() {
       pageState.leftAt = Date.now();
     };
   }, []);
+  // A Waiting row opened in the slide keeps its place while it's open, even
+  // though opening it marked it read. Kept for each chat on the trail, so ←
+  // back to one gives it its place again, and across a remount of the page
+  // (the side panel sliding out), until the slide closes.
+  const [opened, setOpened] = useState<Record<string, WaitingGroup>>(() => (restore ? pageState.opened : {}));
+  const selectedThreadId = selection?.kind === "thread" ? selection.id : null;
+  const keptGroup = selectedThreadId === null ? undefined : opened[selectedThreadId];
+  const keep = useMemo(
+    () => (selectedThreadId !== null && keptGroup !== undefined ? { id: selectedThreadId, group: keptGroup } : null),
+    [selectedThreadId, keptGroup],
+  );
+  useEffect(() => {
+    if (selection === null) setOpened((current) => (Object.keys(current).length === 0 ? current : {}));
+  }, [selection]);
   useEffect(() => {
     pageState.selection = selection;
     pageState.slideOpen = slideOpen;
     pageState.trail = trail;
-  }, [selection, slideOpen, trail]);
+    pageState.opened = opened;
+  }, [selection, slideOpen, trail, opened]);
+  // The slide's thread, for this window's overlay to watch like a pane.
+  useEffect(() => {
+    slideStore.set(slideOpen && selection?.kind === "thread" ? selection.id : null);
+  }, [slideOpen, selection]);
+  useEffect(() => () => slideStore.set(null), []);
   const stayed = useSyncExternalStore(stayStore.subscribe, stayStore.get);
   const [wide, setWide] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const memoryRef = useRef<MemoryMap | null>(null);
 
-  // A Waiting row opened in the slide keeps its place while it's open, even
-  // though opening it marked it read.
-  const [opened, setOpened] = useState<{ id: string; group: WaitingGroup } | null>(null);
-  const selectedThreadId = selection?.kind === "thread" ? selection.id : null;
-  const keep = opened !== null && opened.id === selectedThreadId ? opened : null;
   const waiting = useWaiting(settings.relaySections, keep, settings.stillWithYou);
   const { status, threads, summary, sections, senders } = waiting;
-  // The count leaves out the open thread once it's read, like the rail badge.
+  // The count leaves out the open thread once it's read, like the rail badge,
+  // when it's only listed because it's open. A read ask stays counted.
   const counts = useMemo(() => {
     const kept = keep === null ? undefined : waiting.byId.get(keep.id);
     const finished = new Set(waiting.summary.finishedThreadIds);
     const readNow =
       kept !== undefined && !hasUnread(kept, finished, seenStore.get()) ? kept.id : null;
-    return tally(waiting.rows.filter((row) => row.id !== readNow));
+    return tally(countedRows(waiting.rows, readNow));
   }, [waiting.rows, waiting.byId, waiting.summary.finishedThreadIds, keep]);
   const now = useNow(30_000);
   const [asksOpen, setAsksOpen] = useState(() => readStorage("local", KEYS.asksOpen) !== "0");
@@ -3027,7 +3157,12 @@ function SwitchboardPage() {
   const readThread = useCallback(
     (id: string, group: WaitingGroup | null) => {
       const thread = byId.get(id);
-      setOpened(group === null ? null : { id, group });
+      setOpened((current) => {
+        if (group !== null) return { ...current, [id]: group };
+        if (current[id] === undefined) return current;
+        const { [id]: _gone, ...rest } = current;
+        return rest;
+      });
       if (thread === undefined) return;
       // Still with you: it stays in Waiting, once you've moved on, until you
       // reply in it or dismiss it.
@@ -3044,20 +3179,36 @@ function SwitchboardPage() {
   );
   // The × on a Waiting row. Still with you lets go of the hold. An Update or
   // FYI is marked read as if you'd opened it, but not held, so it's gone until
-  // the thread next finishes a turn. Either way, if it's the open chat it
-  // gives up its kept place too.
+  // the thread next finishes a turn. Asking you is the same, and also put away
+  // (dismissStore), as it's listed read or not: until the thread finishes a
+  // turn that asks something new. Either way, if it's the open chat it gives
+  // up its kept place too.
   const dismissRow = useCallback(
     (id: string) => {
       stillStore.release([id]);
-      setOpened((current) => (current?.id === id ? null : current));
+      setOpened((current) => {
+        if (current[id] === undefined) return current;
+        const { [id]: _gone, ...rest } = current;
+        return rest;
+      });
       const thread = byId.get(id);
       if (thread === undefined) return;
+      const row = rowsById.get(id);
+      if (row?.group === "asking") {
+        const reply = row.asking !== null && row.asking.startsWith("reply-");
+        const ask = reply ? (askStore.get().get(id)?.ask ?? null) : null;
+        dismissStore.dismiss(
+          id,
+          { at: row.attentionAt, key: ask?.key ?? "", ...(ask?.repeat === true ? { untilReply: true } : {}) },
+          activeIds,
+        );
+      }
       seenStore.mark(id, thread.latestAttentionAt, activeIds);
       if (hasUnread(thread, new Set(summary.finishedThreadIds), {})) {
         void sdk.threads.markRead({ threadId: id }).catch(() => undefined);
       }
     },
-    [byId, activeIds, summary.finishedThreadIds, sdk],
+    [byId, activeIds, summary.finishedThreadIds, sdk, rowsById],
   );
   const openFromWaiting = useCallback(
     (id: string, group: WaitingGroup | null) => {
