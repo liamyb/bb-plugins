@@ -1,0 +1,225 @@
+/*
+ * Palette: a winter night in the pines. The bars and the rail are deep
+ * evergreen, the same in both modes, with titles lit warm like a candle in a
+ * window and a ribbon of red, gold and green along their foot. The panels
+ * you read are calm: warm cream in light mode, dark pine in dark mode.
+ * Cranberry red is the accent, gold is for the thing that's on, and green is
+ * for times and things that are working.
+ * The --yt-* variables are the skin's own; the rest are bb's tokens.
+ */
+
+:root, .light, .dark {
+  /* Skin: the evergreen night the bars and the rail are made of */
+  --yt-night: #0f261c;
+  --yt-night-deep: #0a1b14;
+  --yt-night-rise: #173527;
+  --yt-night-line: #2a4a3b;
+  --yt-on-night: #fbf3e2;
+  --yt-on-night-dim: #d2dccf;
+  --yt-on-night-faint: #aebfb2;
+
+  /* Skin: the festive colours */
+  --yt-red: #d7263d;
+  --yt-red-soft: #ff8a94;
+  --yt-gold: #e8b04a;
+  --yt-gold-soft: #ffe3a1;
+  --yt-candle: #ffcf70;
+  --yt-green: #2f9e63;
+  --yt-green-soft: #8fe0b0;
+  --yt-frost: #e6f1fa;
+
+  /* Down the rail: night at the top, into the pines */
+  --yt-rail: linear-gradient(180deg, #08160f 0%, #0d2219 38%, #12301f 70%, #173a29 100%);
+  /* The ribbon under each bar: holly red, gold and evergreen */
+  --yt-ribbon: linear-gradient(90deg, #b3132b, #d7263d 18%, #e8b04a 38%, #ffe3a1 50%, #e8b04a 62%, #2f9e63 82%, #1f7a4d);
+  /* The selected row: a length of cranberry ribbon with a gold edge */
+  --yt-select-face: linear-gradient(90deg, #a5122a 0%, #c81d36 55%, #d8343c 100%);
+  --yt-select-ring: inset 0 0 0 1px rgb(255 214 130 / 0.45), 0 3px 12px rgb(200 29 54 / 0.30);
+  --yt-select-ink: #ffffff;
+
+  /* Candlelight: a warm halo for titles */
+  --yt-glow-candle: 0 0 1px #ffeec4, 0 0 6px rgb(255 190 90 / 0.38), 0 0 14px rgb(255 160 60 / 0.16);
+  /* The glow along the foot of each bar: the pines catching the light */
+  --yt-bar-glow: linear-gradient(180deg, transparent 40%, rgb(70 150 105 / 0.14) 85%, rgb(90 170 120 / 0.22) 100%);
+  --yt-glow-gold: 0 0 1px #fff2cc, 0 0 6px rgb(232 176 74 / 0.70);
+
+  /* Type: a warm book serif for titles, like a card's front */
+  --yt-font-display: "Hoefler Text", "Baskerville", "Iowan Old Style", "Georgia", serif;
+
+  /* A light dusting of snow on the bars (set by build.mjs) */
+  --yt-dusting: none;
+
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+  --radius-3xl: 16px;
+}
+
+:root, .light {
+  color-scheme: light;
+
+  /* Skin: the panels you read, warm cream */
+  --yt-panel: #fffaf1;
+  --yt-panel-deep: #f8f0e1;
+  --yt-panel-raised: #ffffff;
+  --yt-panel-line: #e7dbc3;
+  --yt-panel-inset: inset 0 1px 2px rgb(40 30 10 / 0.08);
+  --yt-card-shadow: 0 1px 2px rgb(40 30 10 / 0.08);
+  --yt-cane: #c8102e;
+  --yt-cane-gap: #f6dcdc;
+
+  /* Skin: coloured text printed on a panel (times, states) */
+  --yt-readout: #17633f;
+  --yt-readout-dim: #66756b;
+  --yt-readout-hot: #b3132b;
+  --yt-readout-gold: #8a5a00;
+  --yt-readout-glow: none;
+
+  /* bb tokens */
+  --canvas: #fffaf1;
+  --ink: #1c2620;
+  --primary: #b3132b;
+  --primary-foreground: #ffffff;
+  --sidebar: var(--yt-panel-deep);
+  --sidebar-foreground: var(--ink);
+  --sidebar-accent: #f1e3cc;
+  --sidebar-border: var(--yt-panel-line);
+  --surface-scrim: color-mix(in oklab, var(--yt-panel) 92%, transparent);
+  --secondary: #f4ead8;
+  --accent: #f4ead8;
+  --muted: #f1e6d2;
+  --state-hover: color-mix(in oklab, var(--yt-red) 7%, transparent);
+  --muted-foreground: color-mix(in oklch, var(--ink) 70%, var(--canvas));
+  --subtle-foreground: color-mix(in oklch, var(--ink) 62%, var(--canvas));
+  --readback-foreground: color-mix(in oklch, var(--ink) 62%, var(--canvas));
+  --timeline-accent: #b3132b;
+  --file-accent: #17633f;
+  --destructive: #c62d3c;
+  --destructive-text: #a8222f;
+  --warning: #d97706;
+  --warning-text: #8f4300;
+  --attention: #e8a317;
+  --success: #17794a;
+  --diff-added: #17794a;
+  --diff-removed: #c62d3c;
+  --pr-merged: #7a3fd8;
+
+  --ansi-0: #1c2620;
+  --ansi-1: #c62d3c;
+  --ansi-2: #17794a;
+  --ansi-3: #9a5a00;
+  --ansi-4: #2f56b0;
+  --ansi-5: #a8237a;
+  --ansi-6: #0f6f73;
+  --ansi-7: #e6dccb;
+  --ansi-8: #66756b;
+  --ansi-9: #e0475a;
+  --ansi-10: #1f9a5e;
+  --ansi-11: #c27a00;
+  --ansi-12: #4f72d0;
+  --ansi-13: #d03a96;
+  --ansi-14: #138a8f;
+  --ansi-15: #ffffff;
+  --ansi-bg-fg-0: #ffffff;
+  --ansi-bg-fg-1: #ffffff;
+  --ansi-bg-fg-2: #ffffff;
+  --ansi-bg-fg-3: #ffffff;
+  --ansi-bg-fg-4: #ffffff;
+  --ansi-bg-fg-5: #ffffff;
+  --ansi-bg-fg-6: #ffffff;
+  --ansi-bg-fg-7: #000000;
+  --ansi-bg-fg-8: #ffffff;
+  --ansi-bg-fg-9: #ffffff;
+  --ansi-bg-fg-10: #ffffff;
+  --ansi-bg-fg-11: #000000;
+  --ansi-bg-fg-12: #ffffff;
+  --ansi-bg-fg-13: #ffffff;
+  --ansi-bg-fg-14: #ffffff;
+  --ansi-bg-fg-15: #000000;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Skin: the panels you read, dark pine */
+  --yt-panel: #0f1c16;
+  --yt-panel-deep: #0b1611;
+  --yt-panel-raised: #172820;
+  --yt-panel-line: #284233;
+  --yt-panel-inset: inset 0 1px 3px rgb(0 0 0 / 0.55);
+  --yt-card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 0 rgb(0 0 0 / 0.4);
+  --yt-cane: #e0414f;
+  --yt-cane-gap: #f3ece0;
+
+  /* Skin: coloured text printed on a panel (times, states) */
+  --yt-readout: #7fd9a3;
+  --yt-readout-dim: #8ea394;
+  --yt-readout-hot: #ff8f9b;
+  --yt-readout-gold: #f2c35b;
+  --yt-readout-glow: 0 0 6px rgb(127 217 163 / 0.30);
+
+  /* bb tokens */
+  --canvas: #0f1c16;
+  --ink: #f5eedf;
+  --primary: #ff6b7a;
+  --primary-foreground: #1a0709;
+  --sidebar: var(--yt-panel-deep);
+  --sidebar-foreground: var(--ink);
+  --sidebar-accent: #1b2f25;
+  --sidebar-border: var(--yt-panel-line);
+  --surface-scrim: color-mix(in oklab, var(--yt-panel) 92%, transparent);
+  --secondary: #182a21;
+  --accent: #182a21;
+  --muted: #1b2e24;
+  --state-hover: color-mix(in oklab, var(--yt-gold) 10%, transparent);
+  --muted-foreground: color-mix(in oklch, var(--ink) 70%, var(--canvas));
+  --subtle-foreground: color-mix(in oklch, var(--ink) 58%, var(--canvas));
+  --readback-foreground: color-mix(in oklch, var(--ink) 62%, var(--canvas));
+  --timeline-accent: #ff7d8a;
+  --file-accent: #f2c35b;
+  --destructive: #ff5468;
+  --destructive-text: #ff8f9b;
+  --warning: #ffb347;
+  --warning-text: #ffc875;
+  --attention: #ffcf5c;
+  --success: #5fd394;
+  --diff-added: #5fd394;
+  --diff-removed: #ff6b7d;
+  --pr-merged: #c39bff;
+
+  --ansi-0: #0f1c16;
+  --ansi-1: #ff5468;
+  --ansi-2: #5fd394;
+  --ansi-3: #f2c35b;
+  --ansi-4: #7f9cff;
+  --ansi-5: #ff7ac0;
+  --ansi-6: #5fd3d3;
+  --ansi-7: #d9d2c4;
+  --ansi-8: #5f7368;
+  --ansi-9: #ff8f9b;
+  --ansi-10: #9ff0c0;
+  --ansi-11: #ffe49a;
+  --ansi-12: #b0c2ff;
+  --ansi-13: #ffaad6;
+  --ansi-14: #a8f0f0;
+  --ansi-15: #fffaf0;
+  --ansi-bg-fg-0: #ffffff;
+  --ansi-bg-fg-1: #000000;
+  --ansi-bg-fg-2: #000000;
+  --ansi-bg-fg-3: #000000;
+  --ansi-bg-fg-4: #000000;
+  --ansi-bg-fg-5: #000000;
+  --ansi-bg-fg-6: #000000;
+  --ansi-bg-fg-7: #000000;
+  --ansi-bg-fg-8: #ffffff;
+  --ansi-bg-fg-9: #000000;
+  --ansi-bg-fg-10: #000000;
+  --ansi-bg-fg-11: #000000;
+  --ansi-bg-fg-12: #000000;
+  --ansi-bg-fg-13: #000000;
+  --ansi-bg-fg-14: #000000;
+  --ansi-bg-fg-15: #000000;
+}

@@ -1,0 +1,619 @@
+/*
+ * The skin. Everything above this line is Sandbar's layout, copied in by
+ * build.mjs; everything below draws the look on top of it: evergreen bars
+ * with a light dusting of snow and a ribbon along their foot, titles lit
+ * like a candle in a window, a snowy fir with a gold star at the foot of
+ * the rail, a length of cranberry ribbon for the open thread, and calm
+ * panels to read. It only restyles; nothing here moves or resizes anything
+ * Sandbar's layout places, and nothing moves unless agents are working.
+ */
+
+::selection {
+  background: color-mix(in oklab, var(--yt-red) 70%, transparent);
+  color: #ffffff;
+  text-shadow: none;
+}
+
+/* Scrollbars: a slim gold-to-cranberry thumb. */
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--yt-gold), var(--yt-red));
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--yt-gold-soft), var(--yt-red));
+  background-clip: padding-box;
+  border: 3px solid transparent;
+}
+
+/* ---------------------------------------------------------------- Rail */
+
+[data-testid="sidebar-navigation-rail"],
+[data-testid="app-nav-rail"],
+.dark [data-testid="sidebar-navigation-rail"],
+.dark [data-testid="app-nav-rail"] {
+  background: var(--yt-dusting) 0 0 / 230px 48px repeat, var(--yt-rail);
+  color: var(--yt-on-night);
+}
+
+[data-testid="sidebar-navigation-rail"] {
+  border-right: 1px solid var(--yt-night-line);
+}
+
+/*
+ * A snowy fir with a gold star at the foot of the rail, with the name above
+ * it in gold. The picture comes from scene.mjs. Decoration only, drawn over
+ * nothing and taking no clicks. Windows under 720px tall leave it off so it
+ * never meets the icons.
+ */
+@media (min-height: 720px) {
+  [data-testid="app-nav-rail"] {
+    position: relative;
+
+    &::before {
+      content: "YULETIDE";
+      position: absolute;
+      bottom: 122px;
+      left: 50%;
+      translate: -50% 0;
+      writing-mode: vertical-rl;
+      rotate: 180deg;
+      font-family: var(--yt-font-display);
+      font-weight: 700;
+      font-style: normal;
+      font-size: 10px;
+      letter-spacing: 0.34em;
+      color: var(--yt-gold-soft);
+      text-shadow: var(--yt-glow-gold);
+      pointer-events: none;
+    }
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0 0;
+      height: 106px;
+      background: var(--yt-scene) center bottom / 100% auto no-repeat;
+      pointer-events: none;
+    }
+  }
+}
+
+/*
+ * The tree twinkles while agents work. The Status Strip plugin marks the
+ * page with data-agents-running while any thread is working; the star then
+ * glints and the baubles blink in turn, in steps rather than a smooth
+ * animation. With nothing running, or without the plugin, it's still. Off
+ * whenever macOS has Reduce motion on.
+ */
+@media (min-height: 720px) and (prefers-reduced-motion: no-preference) {
+  html[data-agents-running] [data-testid="app-nav-rail"]::after {
+    background-image: var(--yt-scene-live);
+  }
+}
+
+/* The rail's icons: cream on the pines. */
+:is([data-testid="app-nav-rail"], [data-testid="sidebar-navigation-rail"]) :is(button, a) {
+  color: var(--yt-on-night);
+}
+
+/*
+ * The rail's foot, where the settings gear sits, is the sidebar's own
+ * surface. In the Mac app that shows the window's background, so the
+ * sidebar itself is the evergreen night and the list paints its own panel.
+ */
+[data-sidebar="sidebar"] {
+  background: var(--yt-night-deep);
+}
+
+/*
+ * On the phone the strip under the notch is the page's top padding. It's
+ * the night, so the header looks like it runs to the top of the screen.
+ * The inset is 0 everywhere else, so this draws nothing on a computer.
+ */
+[data-testid="app-layout-content-shell"] {
+  background: linear-gradient(var(--yt-night), var(--yt-night)) top / 100% env(safe-area-inset-top, 0px) no-repeat;
+}
+
+/*
+ * The line down the left of the panes (Sandbar's frame keeps it) is bb's
+ * border colour, which would show as a pale stripe between the rail and the
+ * dark bars. It's the night's own line instead.
+ */
+[data-testid="app-layout-root"] > [data-sidebar="inset"] {
+  border-left-color: var(--yt-night-line);
+}
+
+/* --------------------------------------------- Sidebar: top row, footer */
+
+[data-testid="app-sidebar-top-reserve-row"],
+[data-testid="sidebar-footer-body"] {
+  background: var(--yt-night);
+  color: var(--yt-on-night);
+  --foreground: var(--yt-on-night);
+  --muted-foreground: var(--yt-on-night-dim);
+}
+
+[data-testid="app-sidebar-top-reserve-row"] {
+  background:
+    var(--yt-ribbon) bottom / 100% 2px no-repeat,
+    var(--yt-dusting) 0 0 / 230px 48px repeat,
+    var(--yt-bar-glow),
+    var(--yt-night);
+}
+
+[data-testid="sidebar-footer-body"] {
+  box-shadow: inset 0 1px 0 var(--yt-night-line);
+}
+
+/* "New thread" as a bold label on the night. */
+[data-testid="app-sidebar-top-reserve-row"] button span {
+  font-weight: 700;
+}
+
+/* ------------------------------------------ Chrome buttons (bars, rail) */
+
+/* On the night, buttons are cream and get a soft frosted pill under the pointer. */
+:is(
+  header:has(> [data-testid="app-page-header-content-row"]),
+  [data-testid="app-nav-rail"],
+  [data-testid="sidebar-navigation-rail"],
+  [data-testid="app-sidebar-top-reserve-row"],
+  [data-testid="sidebar-footer-body"],
+  [data-testid="app-window-title-bar"],
+  [data-testid="app-sidebar-trigger-overlay"],
+  [data-testid="split-workspace-panel-toggle"],
+  [data-testid="thread-secondary-panel-top-chrome"]
+) :is(button, a[data-sidebar="menu-button"]):not([data-pane-family-label]),
+[data-sidebar="sidebar"] button[aria-label^="Settings"] {
+  color: var(--yt-on-night);
+  border-radius: 8px;
+
+  &:hover {
+    background: rgb(255 255 255 / 0.12);
+    color: #ffffff;
+  }
+
+  /* The page you're on, or a toggle that's on, glows gold like a lit window. */
+  &:is([aria-pressed="true"], [aria-current="page"], [data-state="open"], [aria-expanded="true"], :active) {
+    background: rgb(232 176 74 / 0.16);
+    box-shadow: inset 0 0 0 1px var(--yt-gold), 0 0 10px rgb(255 207 112 / 0.40);
+    color: var(--yt-gold-soft);
+  }
+}
+
+/*
+ * The buttons that float over the page, for the sidebar when it's shut and
+ * for the right-hand panel, can land on the page itself (the home page, the
+ * phone), so each is its own small piece of night and shows on a light page
+ * as well as a dark one.
+ */
+[data-testid="app-sidebar-trigger-overlay"] button:not(:hover, [aria-expanded="true"]),
+[data-testid="split-workspace-panel-toggle"] button:not(:hover, [aria-expanded="true"]) {
+  background: var(--yt-night);
+  box-shadow: inset 0 0 0 1px var(--yt-night-line);
+}
+
+/* The update badges in the footer: cream type on the night. */
+[data-testid^="sidebar-updates-badge"] {
+  border-color: var(--yt-night-line);
+  color: var(--yt-on-night);
+
+  svg {
+    color: var(--yt-on-night-dim);
+  }
+
+  &:hover {
+    background: rgb(255 255 255 / 0.10);
+  }
+}
+
+/* ------------------------------------------------- Pane and page headers */
+
+/*
+ * The evergreen night, with a faint dusting of snow, a warm glow along the
+ * foot of the bar and the ribbon under it. --surface-scrim is set to the
+ * night here, on the header itself, so Sandbar's header colour and Pane
+ * Attention's tint (both mixed from it) are night too, and Pane Families'
+ * bar and tint (inset shadows) sit on top. Everything in the bar, including
+ * other plugins' badges and gauges that draw from bb's variables, turns
+ * light.
+ */
+header:has(> [data-testid="app-page-header-content-row"]) {
+  --surface-scrim: var(--yt-night);
+  --foreground: var(--yt-on-night);
+  --muted-foreground: var(--yt-on-night-dim);
+  --subtle-foreground: var(--yt-on-night-faint);
+  --primary: var(--yt-gold);
+  --success: #5fd394;
+  --warning: #ffb347;
+  --destructive: #ff6b7d;
+  --border: var(--yt-night-line);
+  background-image:
+    var(--yt-ribbon),
+    var(--yt-dusting),
+    var(--yt-bar-glow);
+  background-size: 100% 2px, 230px 48px, 100% 100%;
+  background-position: bottom, 0 0, 0 0;
+  background-repeat: no-repeat, repeat, no-repeat;
+  border-bottom-color: var(--yt-night-line);
+  color: var(--yt-on-night);
+}
+
+/* Pane Attention's title colours, made bright enough for the night. */
+[data-pane-attention] > * > header {
+  --bb-pane-attention-text: var(--yt-green-soft);
+}
+
+[data-pane-attention="needs-you"] > * > header {
+  --bb-pane-attention-text: #ffc875;
+}
+
+/*
+ * The title is warm candlelight: a book serif, cream with a soft gold halo.
+ * In a split pane that isn't focused the candle is out.
+ */
+[data-testid="app-page-header-content-row"] > div:first-child > div:first-child > div:first-child {
+  font-family: var(--yt-font-display);
+  font-style: normal;
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 1.12;
+  letter-spacing: 0.005em;
+  background: transparent;
+  color: #fff6e3;
+  text-shadow: var(--yt-glow-candle);
+
+  p {
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    color: inherit;
+  }
+}
+
+[data-focused="false"] [data-testid="app-page-header-content-row"] > div:first-child > div:first-child > div:first-child {
+  color: var(--yt-on-night-faint);
+  text-shadow: none;
+}
+
+/*
+ * In a pane's header the buttons on the right sit on frosted pills all the
+ * time, so they read as a row of controls against the night.
+ */
+header:has(> [data-testid="app-page-header-content-row"]) [data-testid="app-page-header-content-row"] > div:last-child:not(:first-child) button:not([data-pane-family-label]) {
+  background: rgb(255 255 255 / 0.07);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+
+  &:hover {
+    background: rgb(255 255 255 / 0.16);
+  }
+}
+
+/*
+ * Pane families: on the night a lighter tint keeps the bar dark enough to
+ * read, and the "↳ parent" label is a light shade of the family's colour.
+ */
+[data-pane-family],
+.dark [data-pane-family] {
+  --bb-pane-family-tint: 14%;
+  --bb-pane-family-text: oklch(0.86 0.11 var(--bb-pane-family-hue));
+}
+
+[data-pane-family-label] {
+  font-weight: 700;
+}
+
+/* ------------------------------------------- The side panel's tab row */
+
+/*
+ * The side panel's row of tabs (files, web pages, terminals) is a bar like
+ * the pane headers beside it: the night, the warm glow along its foot and
+ * the ribbon under it. bb's colours are night inside it, so its scroll
+ * arrows and the fades at the ends of a long row of tabs are too. The tab
+ * you're on glows gold, like the page you're on in the rail.
+ */
+aside :has(> [data-testid="thread-secondary-panel-top-chrome"]) {
+  --sidebar: var(--yt-night);
+  --foreground: var(--yt-on-night);
+  --muted-foreground: var(--yt-on-night-dim);
+  --subtle-foreground: var(--yt-on-night-faint);
+  --state-active: transparent;
+  --state-hover: rgb(255 255 255 / 0.10);
+  --surface-raised-solid: var(--yt-night-rise);
+  --ring: var(--yt-gold);
+  background-color: var(--yt-night);
+  background-image:
+    var(--yt-ribbon),
+    var(--yt-bar-glow);
+  background-size: 100% 2px, 100% 100%;
+  background-position: bottom, 0 0;
+  background-repeat: no-repeat;
+  color: var(--yt-on-night);
+}
+
+/*
+ * The tabs scroll sideways inside a box that clips anything outside it, so
+ * a glow round the tab you're on would show as a square. It keeps its ring
+ * and goes without the glow.
+ */
+aside [data-testid="thread-secondary-panel-top-chrome"] [data-tab-pill] button[aria-pressed]:is([aria-pressed="true"], :active) {
+  box-shadow: inset 0 0 0 1px var(--yt-gold);
+}
+
+/*
+ * The line down the panel's left edge (drawn by its resize handle) is bb's
+ * pale border colour, which would show as a light stripe between the dark
+ * bars. Beside the tab row it's the night's own line; below it, beside the
+ * page, it stays bb's, and it still lights up under the pointer.
+ */
+[data-panel-resize-snap-handle][aria-label*="right panel"]:not(:hover) > span:last-child {
+  background-image: linear-gradient(180deg, var(--yt-night-line) var(--bb-app-chrome-row-height), transparent var(--bb-app-chrome-row-height));
+}
+
+/* ------------------------------------------- Wallpaper behind the threads */
+
+/*
+ * A still winter night fills the space round each conversation and behind
+ * New thread: the sky stretches to any size, snow hangs in the air, the
+ * hills and a cabin with a lit window sit along the bottom, and a stand of
+ * firs grows at each side. A New thread page in a split already sits on the
+ * split's wallpaper, so it isn't given a second. Switchboard's slide, where
+ * its chats open, gets it too.
+ */
+:is(
+  [id="thread-detail-timeline-panel"],
+  [id="split-workspace-main-panel"],
+  [id="root-compose-main-panel"]:not([id="split-workspace-main-panel"] *),
+  .sb-page .sb-slide-body,
+  .sb-page .sb-blank
+) {
+  background:
+    var(--yt-wall-left) left bottom var(--yt-wall-foot, 0px) / auto calc(84% - var(--yt-wall-foot, 0px)) no-repeat,
+    var(--yt-wall-right) right bottom var(--yt-wall-foot, 0px) / auto calc(74% - var(--yt-wall-foot, 0px)) no-repeat,
+    var(--yt-wall-hills) center bottom var(--yt-wall-foot, 0px) / max(100%, 1100px) auto no-repeat,
+    var(--yt-wall-snow) left top / 480px 480px repeat,
+    var(--yt-wall-sky);
+}
+
+/*
+ * In Switchboard's slide the composer's bar runs the full width and stays
+ * solid, so the picture sits on top of it rather than behind it, and bb's
+ * fade into the bar only covers the column of messages.
+ */
+.sb-page .sb-slide-body {
+  --yt-wall-foot: 205px;
+
+  [data-scroll-footer] > .bg-background > [data-overflow-fade] {
+    left: 50%;
+    right: auto;
+    width: min(760px, 100%);
+    transform: translateX(-50%);
+  }
+}
+
+/*
+ * The text you read stays on a calm panel: the column of messages and the
+ * composer's strip are the theme's panel colour, with the wallpaper beside
+ * them. The same shape Aura uses, so it looks alike with or without Aura.
+ */
+:is([id="thread-detail-timeline-panel"], [id="split-workspace-main-panel"], .sb-page .sb-slide-body) {
+  .thread-scrollbar:has(> div > .mx-auto),
+  [data-scroll-footer] > .bg-background:has(> .mx-auto) {
+    background-color: transparent;
+  }
+
+  .thread-scrollbar > div > .mx-auto {
+    background-color: var(--background);
+    box-shadow: 0 0 0 1px var(--yt-panel-line);
+  }
+
+  [data-scroll-footer] > .bg-background > .mx-auto,
+  [data-markdown-preview] table,
+  [data-markdown-preview] div:has(> table) {
+    background-color: var(--background);
+  }
+}
+
+/*
+ * New thread's row under the composer (project, approvals) sits on the
+ * picture, so it gets a small frosted panel of its own and never lands on
+ * a tree unreadably.
+ */
+:is([id="split-workspace-main-panel"], [id="root-compose-main-panel"], .sb-page .sb-slide-body) [data-new-thread-footer] {
+  padding-block: 5px;
+  border: 1px solid var(--yt-panel-line);
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--yt-panel) 90%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* ------------------------------------------------- Thread list (sidebar) */
+
+/* The list is a calm panel under the night. */
+[data-testid="app-sidebar-body"] {
+  background: var(--yt-panel-deep);
+  box-shadow: var(--yt-panel-inset);
+}
+
+[data-sidebar="panel"] li > div:has(> a[data-sidebar-thread-id]) {
+  border-radius: 8px;
+  color: var(--ink);
+
+  > div:first-of-type {
+    font-weight: 700;
+    color: inherit;
+  }
+
+  /* The time since a thread last moved, in evergreen. */
+  .tabular-nums {
+    font-weight: 700;
+    color: var(--yt-readout);
+    text-shadow: var(--yt-readout-glow);
+  }
+}
+
+/* The open thread: a length of cranberry ribbon, white type. */
+[data-sidebar="panel"] li > div[class~="bg-sidebar-accent"]:has(> a[data-sidebar-thread-id]) {
+  background: var(--yt-select-face);
+  box-shadow: var(--yt-select-ring);
+  color: var(--yt-select-ink);
+
+  .text-muted-foreground,
+  .text-2xs,
+  .text-foreground,
+  .tabular-nums {
+    color: rgb(255 255 255 / 0.9);
+    text-shadow: none;
+  }
+}
+
+/* Section headings ("Pinned", "Inbox") in small bold capitals, in cranberry. */
+[data-sidebar="panel"] section > h2 > span:first-child {
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--yt-readout-hot);
+}
+
+/* --------------------------------------------------------- The timeline */
+
+/* Your messages: a raised card with a candy-cane edge on the left. */
+[data-message-column] [class~="bg-surface-recessed"] {
+  border-color: var(--yt-panel-line);
+  background-color: var(--yt-panel-raised);
+  background-image: repeating-linear-gradient(-45deg, var(--yt-cane) 0 4px, var(--yt-cane-gap) 4px 8px);
+  background-size: 4px 100%;
+  background-position: left top;
+  background-repeat: no-repeat;
+  box-shadow: var(--yt-card-shadow);
+}
+
+/* ---------------------------------------------------------- The composer */
+
+/* A clean panel with a ribbon outline: holly red, gold and evergreen. */
+form[data-promptbox] {
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background:
+    linear-gradient(var(--yt-panel-raised), var(--yt-panel-raised)) padding-box,
+    linear-gradient(90deg, var(--yt-red), var(--yt-gold) 50%, var(--yt-green)) border-box;
+  box-shadow: 0 4px 18px rgb(200 140 40 / 0.12);
+
+  &:focus-within {
+    box-shadow: 0 0 0 3px rgb(232 176 74 / 0.16), 0 4px 22px rgb(200 140 40 / 0.20);
+  }
+}
+
+form[data-promptbox] :is(textarea, [contenteditable="true"]) {
+  caret-color: var(--yt-red);
+}
+
+/* The changed-files bar above it is a strip of the night. */
+[data-promptbox-shell] section[aria-label="Thread context before sending"] {
+  border-color: var(--yt-night-line);
+  background: var(--yt-night);
+  color: var(--yt-on-night);
+  --foreground: var(--yt-on-night);
+  --muted-foreground: var(--yt-on-night-dim);
+
+  .text-muted-foreground {
+    color: var(--yt-on-night-dim);
+  }
+
+  .text-diff-added {
+    color: #7fe0a8;
+  }
+
+  .text-diff-removed {
+    color: #ff8f9b;
+  }
+}
+
+/* ----------------------------------------------- Menus, popovers, tips */
+
+[data-radix-popper-content-wrapper] > [role="menu"],
+[data-radix-popper-content-wrapper] > [role="dialog"],
+[data-radix-popper-content-wrapper] > [role="listbox"] {
+  border: 1px solid color-mix(in oklab, var(--yt-gold) 40%, var(--yt-panel-line));
+  box-shadow: 0 10px 28px rgb(10 25 18 / 0.30), 0 0 0 1px rgb(232 176 74 / 0.08);
+}
+
+/* -------------------------------------------------------------- Plugins */
+
+/*
+ * Aura paints its own wallpaper behind each conversation. Yuletide has its
+ * own, so Aura's is hidden while this theme is on; switch back to Sandbar
+ * and it returns. Aura itself is untouched.
+ */
+.aura-capy-layer {
+  display: none !important;
+}
+
+/*
+ * Orbit: a working thread glows evergreen, as in the thread list, so it
+ * never reads as the red of a failed one. Orbit's own --orbit-ink hook.
+ */
+:root, .light, .dark {
+  --orbit-ink: var(--yt-readout);
+}
+
+/*
+ * Switchboard: its rows take the thread list's look. Titles bold, states and
+ * times in evergreen (cranberry for replies, gold when something's asking
+ * you), and the open chat a length of cranberry ribbon.
+ */
+.sb-page .sb-title {
+  font-weight: 700;
+}
+
+.sb-page :is(.sb-state, .sb-ask-time) {
+  font-weight: 700;
+  color: var(--yt-readout-dim);
+}
+
+.sb-page .sb-ask-time,
+.sb-page .sb-state:is([data-state="working"], [data-status="working"]) {
+  color: var(--yt-readout);
+  text-shadow: var(--yt-readout-glow);
+}
+
+.sb-page .sb-state:is([data-state="done"], [data-status="reply"]) {
+  color: var(--yt-readout-hot);
+}
+
+.sb-page .sb-state:is([data-state="needs-you"], [data-status="asking"]) {
+  color: var(--yt-readout-gold);
+}
+
+.sb-page .sb-row[data-selected] {
+  background: var(--yt-select-face);
+  box-shadow: var(--yt-select-ring);
+  color: var(--yt-select-ink);
+
+  :is(.sb-title, .sb-state, .sb-hint, .sb-line) {
+    color: var(--yt-select-ink);
+    text-shadow: none;
+  }
+}
+
+.sb-page .sb-group-head {
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--yt-readout-hot);
+}
