@@ -22,7 +22,14 @@ export default function themeToggle(bb: BbPluginApi): void {
       type: "string",
       label: "Third theme (optional)",
       description:
-        "Leave blank to flip between two themes. Set a theme id here and the toggle goes round all three in order: first, second, third, then the first again.",
+        "Leave blank to flip between two themes. Set a theme id here and the toggle goes round all three in order (first, second, third), or on to the fourth if that's set, then back to the first.",
+      default: "",
+    },
+    fourth: {
+      type: "string",
+      label: "Fourth theme (optional)",
+      description:
+        "Leave blank to go round two or three. Set a theme id here and the toggle goes round all four in order, then back to the first. A seasonal theme fits well here.",
       default: "",
     },
   });

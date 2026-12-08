@@ -28,6 +28,16 @@ test("with a third theme it goes round all three in order", () => {
   assert.equal(nextTheme("palm-noir", three), "sandbar");
 });
 
+test("with a fourth theme it goes round all four in order", () => {
+  const four = themeCycle("sandbar", "mixtape", "palm-noir", "yuletide");
+  assert.equal(nextTheme("palm-noir", four), "yuletide");
+  assert.equal(nextTheme("yuletide", four), "sandbar");
+});
+
+test("a fourth with a blank third still joins the cycle", () => {
+  assert.deepEqual(themeCycle("sandbar", "mixtape", "", "yuletide"), ["sandbar", "mixtape", "yuletide"]);
+});
+
 test("a blank third leaves the two-theme flip", () => {
   assert.deepEqual(themeCycle("sandbar", "mixtape", "  "), ["sandbar", "mixtape"]);
   assert.deepEqual(themeCycle("sandbar", "mixtape", ""), two);

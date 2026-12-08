@@ -1,6 +1,6 @@
 // Theme Toggle: one button in the sidebar footer, and Cmd+Option+T, that
 // switch bb between two themes (Sandbar and Mixtape unless the settings say
-// otherwise), or go round three when the third setting names one. bb's theme is server-wide, so switching in one window
+// otherwise), or go round three or four when the third and fourth settings name them. bb's theme is server-wide, so switching in one window
 // switches every window and device, exactly as Settings > Appearance does.
 //
 // The footer button and the command run outside React, so a tiny overlay
@@ -48,6 +48,7 @@ function Keeper(): null {
       themeSetting(values?.first, DEFAULT_FIRST),
       themeSetting(values?.second, DEFAULT_SECOND),
       themeSetting(values?.third, ""),
+      themeSetting(values?.fourth, ""),
     );
     return () => {
       if (live.sdk === sdk) live.sdk = null;

@@ -10,12 +10,12 @@ export function themeSetting(value: unknown, fallback: string): string {
 
 /**
  * The themes the toggle goes round, in order: the first, the second and,
- * when it's set, the third. Blanks are dropped and a theme named twice
- * counts once.
+ * when they're set, the third and fourth. Blanks are dropped and a theme
+ * named twice counts once.
  */
-export function themeCycle(first: string, second: string, third = ""): string[] {
+export function themeCycle(first: string, second: string, third = "", fourth = ""): string[] {
   const cycle: string[] = [];
-  for (const id of [first, second, third]) {
+  for (const id of [first, second, third, fourth]) {
     const theme = id.trim();
     if (theme !== "" && !cycle.includes(theme)) cycle.push(theme);
   }

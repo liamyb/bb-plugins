@@ -10,12 +10,13 @@ plain-English asks, and it's what I run every day.
 | [Pane Attention](plugins/pane-attention/) | Marks an unfocused pane when its thread has finished (teal) or is waiting on you (amber), and plays the "blade" slide between folded panes, like the Xbox 360 dashboard |
 | [Message Times](plugins/message-times/) | Shows the time you sent each of your messages beside its bubble, with the full date on hover |
 | [Switchboard](plugins/switchboard/) | A compact page listing the chats open in your panes, in any bb window, with a state word each. Click one and bb's chat slides open in place. Made for a small second window (Cmd+Shift+N); Cmd+Shift+S opens it |
-| [Theme Toggle](plugins/theme-toggle/) | One button in the sidebar footer, or Cmd+Option+T, switches bb between two themes (Sandbar and Mixtape unless you pick others), or goes round three when you set a third |
+| [Theme Toggle](plugins/theme-toggle/) | One button in the sidebar footer, or Cmd+Option+T, switches bb between two themes (Sandbar and Mixtape unless you pick others), or goes round three or four when you set a third and fourth |
 | [Status Strip](plugins/status-strip/) | A one-line readout above each thread's composer, like a player's display: how many threads are working, how much of this thread's context window is used (on an LED bar) and its branch. Click it for the working threads |
 | [Orbit](plugins/orbit/) | A live map of every thread across bb. Today's front desk sits in the middle, each section is a system round its pinned hub, and child threads sit beside their parents. A working thread glows, each tool call sends out a ripple with the tool's name, and a hand-off between threads flies across as a comet. Click a thread and its chat opens beside the map. It draws bb's own state and starts no agent turns |
 | [Sandbar theme](themes/sandbar/) | A sand-and-sea palette, plus the layout that makes the above work: a taller top bar, sliding panes, the attention colours and the blade slide |
 | [Mixtape theme](themes/mixtape/) | The same layout dressed as a late-90s media player: brushed-silver chrome and keys, green LCD readouts and a level meter, with light reading panels in light mode and dark ones in dark mode |
 | [Palm Noir theme](themes/palm-noir/) | The same layout at dusk on the coast: night-sky bars with a neon horizon, pane titles lit like neon signs, a sunset down the rail, and the coast itself, with the sun, the sea and palms, as a wallpaper behind the threads |
+| [Yuletide theme](themes/yuletide/) | The same layout for Christmas: evergreen bars with a dusting of snow and a red, gold and green ribbon, pane titles lit like candlelight, a snowy fir with a gold star on the rail, and a still snowy night with a lit cabin behind the threads |
 
 Built on bb 0.44 and running on 0.46, on a Mac.
 
@@ -28,7 +29,7 @@ bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin m
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.2.0 --plugin pane-attention --tag-prefix pane-attention/
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.3.0 --plugin pane-keeper --tag-prefix pane-keeper/
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin switchboard --tag-prefix switchboard/
-bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.2.0 --plugin theme-toggle --tag-prefix theme-toggle/
+bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.3.0 --plugin theme-toggle --tag-prefix theme-toggle/
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.1.0 --plugin status-strip --tag-prefix status-strip/
 bb plugin install git:https://github.com/liamyb/bb-plugins.git@^0.2.0 --plugin orbit --tag-prefix orbit/
 ```
@@ -41,7 +42,7 @@ defaults to my project and checkout ids, so set `newChatProjectId` and `newChatE
 to yours. The [Switchboard README](plugins/switchboard/) has the details.
 
 **Theme Toggle** needs its themes installed first (see below). The theme ids are settings, so it
-can flip between any pair, or go round three.
+can flip between any pair, or go round three or four.
 
 **Status Strip** only shows in themes that ask for it, which Mixtape does. A setting shows it in
 every theme. While anything is working it also marks the page, which is what makes Mixtape's
@@ -141,6 +142,25 @@ same coast, full size, is the wallpaper behind the threads. The open thread is a
 sunset. In light mode the panels are a warm shell-white; in dark mode
 they're deep violet. It's an original look with its own name, and it's built from Sandbar's file
 in the same way as Mixtape; the [Palm Noir README](themes/palm-noir/) explains how.
+
+## The Yuletide theme
+
+```sh
+mkdir -p "$(bb theme dir)/yuletide"
+for f in theme.css theme.json; do
+  curl -fsSL "https://raw.githubusercontent.com/liamyb/bb-plugins/main/themes/yuletide/$f" \
+    -o "$(bb theme dir)/yuletide/$f"
+done
+bb theme set yuletide
+```
+
+Yuletide is Sandbar's layout for Christmas: evergreen bars with a light dusting of snow and a
+ribbon of red, gold and green along their foot, pane titles in a warm serif lit like a candle, and
+a snowy fir with a gold star at the foot of the rail that twinkles while agents work. Behind the
+threads is a still snowy night with firs and a cabin with a lit window. The open thread is a strip
+of cranberry ribbon, and your own messages have a candy-cane edge. In light mode the panels are
+warm cream; in dark mode they're dark pine. It's built from Sandbar's file in the same way as
+Mixtape and Palm Noir; the [Yuletide README](themes/yuletide/) explains how.
 
 ## Patches
 
