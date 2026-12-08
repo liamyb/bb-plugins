@@ -48,7 +48,16 @@ import {
   canDismiss,
   countedRows,
   ledgerStatus,
+  nextDismissal,
   parseDismissed,
+  addPutAway,
+  offeredPutAway,
+  parsePutAway,
+  withEntry,
+  waitingAndHidden,
+  sameTurnAs,
+  PUT_AWAY_LIMIT,
+  type PutAway,
 } from "./waiting.ts";
 
 function thread(id: string, extra: Partial<WaitingFacts> = {}): WaitingFacts {
@@ -885,6 +894,48 @@ test("review 4 Dec: a dismissed still-owed line stays away, reworded, until you 
   });
 });
 
+test("8 Dec: a put-away still-owed line doesn't hide the thread's next new ask", () => {
+  // You put away "Still with you: ask the supplier for their date" at 2_000.
+  // The desk then passed in a reply, and the thread drafted an email and asked
+  // you to say "send". Before the fix it stayed hidden until you typed in it.
+  const dismissed = { q: { at: 2_000, key: "owed", untilReply: true } };
+  const later = thread("q", { lastReadAt: 5_500, latestAttentionAt: 5_000 });
+  const fromDesk = new Map<string, TurnSegment[]>([["q", [{ ...done(5_000, fromThread("thr_desk0001")), startedAt: 4_000 }]]]);
+  const draft = new Map([["q", { kind: "go-ahead" as const, key: "draft", repeat: false }]]);
+  const rows = buildWaiting(input([later], { replyAsks: draft, dismissed, turns: fromDesk }));
+  assert.deepEqual(groups(rows), ["asking:q"]);
+  assert.equal(rows[0]!.asking, "reply-go-ahead");
+  assert.deepEqual(badgeFor(tally(rows))?.count, 1);
+  // The owed line again, reworded: still put away until you reply.
+  const owed = new Map([["q", { kind: "question" as const, key: "owed2", repeat: true }]]);
+  assert.deepEqual(groups(buildWaiting(input([later], { replyAsks: owed, dismissed, turns: fromDesk }))), []);
+  // The turn you dismissed it on: still put away, whatever it asks.
+  const same = thread("q", { lastReadAt: 2_500, latestAttentionAt: 2_000 });
+  assert.deepEqual(groups(buildWaiting(input([same], { replyAsks: draft, dismissed }))), []);
+});
+
+test("8 Dec: × on that new ask keeps the owed line put away until you reply", () => {
+  const owedAway = { at: 2_000, key: "owed", untilReply: true };
+  const draft = { kind: "go-ahead" as const, key: "draft", repeat: false };
+  // Not replied since: the new dismissal still holds owed lines back.
+  const kept = nextDismissal(owedAway, 5_000, draft, false);
+  assert.deepEqual(kept, { at: 5_000, key: "draft", untilReply: true });
+  const later = thread("q", { lastReadAt: 7_500, latestAttentionAt: 7_000 });
+  const owed = new Map([["q", { kind: "question" as const, key: "owed3", repeat: true }]]);
+  assert.deepEqual(groups(buildWaiting(input([later], { replyAsks: owed, dismissed: { q: kept } }))), []);
+  // The same draft asked again on its next turn: still put away.
+  assert.deepEqual(groups(buildWaiting(input([later], { replyAsks: new Map([["q", draft]]), dismissed: { q: kept } }))), []);
+  // Something new: back.
+  const fresh = new Map([["q", { kind: "question" as const, key: "new", repeat: false }]]);
+  assert.deepEqual(groups(buildWaiting(input([later], { replyAsks: fresh, dismissed: { q: kept } }))), ["asking:q"]);
+  // You'd replied since the owed line went: only the new ask is put away.
+  assert.deepEqual(nextDismissal(owedAway, 5_000, draft, true), { at: 5_000, key: "draft" });
+  // No earlier dismissal, or bb's own reason (no ask read): as before.
+  assert.deepEqual(nextDismissal(undefined, 5_000, draft, false), { at: 5_000, key: "draft" });
+  assert.deepEqual(nextDismissal(undefined, 5_000, { ...draft, repeat: true }, false), { at: 5_000, key: "draft", untilReply: true });
+  assert.deepEqual(nextDismissal(undefined, 5_000, null, false), { at: 5_000, key: "" });
+});
+
 test("review 4 Dec: an ask beats Working when only background work is left", () => {
   const replyAsks = new Map([["q", "go-ahead" as const]]);
   const background = thread("q", { activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1 } });
@@ -942,4 +993,93 @@ test("Today's asks shows a thread's state once, on its newest ask", () => {
     [true, true, false, true, false, false],
   );
   assert.deepEqual(newestPerThread([]), []);
+});
+
+test("8 Dec: Put away brings a row back to the group it was in", () => {
+  const before = { dismissal: null, seen: null, held: null, markedRead: false };
+  // Asking you: × saves a dismissal; bringing it back clears it again.
+  const asked = thread("thr_ask0001", { lastReadAt: 2_500, latestAttentionAt: 2_000 });
+  const replyAsks = new Map([["thr_ask0001", { kind: "go-ahead" as const, key: "draft", repeat: false }]]);
+  const dismissed = { thr_ask0001: { at: 2_000, key: "draft" } };
+  assert.deepEqual(groups(buildWaiting(input([asked], { replyAsks, dismissed }))), []);
+  const asking: PutAway = { id: "thr_ask0001", group: "asking", at: 3_000, attentionAt: 2_000, before };
+  const restored = withEntry(dismissed, asking.id, asking.before.dismissal);
+  assert.deepEqual(restored, {});
+  assert.deepEqual(groups(buildWaiting(input([asked], { replyAsks, dismissed: restored }))), ["asking:thr_ask0001"]);
+  // An owed line put away before it: brought back as it was, not cleared.
+  const owed = { at: 1_000, key: "owed", untilReply: true };
+  assert.deepEqual(withEntry({ thr_ask0001: { at: 2_000, key: "draft", untilReply: true } }, "thr_ask0001", owed), { thr_ask0001: owed });
+  // Updates: × marks it seen (and read in bb); back, it's unseen and unread again.
+  const update = thread("thr_upd0001", { lastReadAt: 1_000, latestAttentionAt: 2_000 });
+  assert.deepEqual(groups(buildWaiting(input([update], { seen: { thr_upd0001: 2_000 } }))), []);
+  const seen = withEntry({ thr_upd0001: 2_000 }, "thr_upd0001", null);
+  assert.deepEqual(groups(buildWaiting(input([update], { seen }))), ["reply:thr_upd0001"]);
+  // Still with you: × lets go of the hold; back, it's held from when it was.
+  const held = thread("thr_hld0001", { lastReadAt: 2_500, latestAttentionAt: 2_000 });
+  assert.deepEqual(groups(buildWaiting(input([held]))), []);
+  const holds = withEntry({}, "thr_hld0001", 1_500);
+  assert.deepEqual(groups(buildWaiting(input([held], { held: holds }))), ["held:thr_hld0001"]);
+});
+
+test("8 Dec: Put away offers a row until its thread finishes a new turn", () => {
+  const before = { dismissal: null, seen: null, held: null, markedRead: true };
+  const entry = (id: string, at: number, attentionAt = 2_000): PutAway => ({ id, group: "reply", at, attentionAt, before });
+  const list = [entry("thr_a000001", 5_000), entry("thr_b000001", 4_000), entry("thr_c000001", 3_000), entry("thr_d000001", 2_500)];
+  const threads = [
+    thread("thr_a000001", { latestAttentionAt: 2_000 }),
+    thread("thr_b000001", { latestAttentionAt: 6_000 }), // a new turn since: judged afresh
+    thread("thr_c000001", { latestAttentionAt: 2_000, isArchived: true }),
+    thread("thr_d000001", { latestAttentionAt: 2_000 }),
+  ];
+  const back: WaitingRow = { id: "thr_d000001", attentionAt: 2_000, group: "reply", verdict: { kind: "unknown" }, parentId: null, asking: null };
+  assert.deepEqual(offeredPutAway(list, threads, [back]).map((item) => item.id), ["thr_a000001"]);
+  // One entry a thread, the newest; inactive threads dropped; capped.
+  const active = new Set(["thr_a000001", "thr_b000001"]);
+  const added = addPutAway(list, entry("thr_b000001", 9_000), active);
+  assert.deepEqual(added.map((item) => [item.id, item.at]), [["thr_b000001", 9_000], ["thr_a000001", 5_000]]);
+  const many = Array.from({ length: PUT_AWAY_LIMIT + 5 }, (_, n) => entry(`thr_m${String(n).padStart(6, "0")}`, n));
+  assert.equal(addPutAway(many, entry("thr_new0001", 99), new Set([...many.map((item) => item.id), "thr_new0001"])).length, PUT_AWAY_LIMIT);
+  // Saved and read back, newest first; malformed entries dropped.
+  const saved = JSON.stringify([...added, { id: "bad" }, { ...entry("thr_e000001", 1), group: "nowhere" }]);
+  assert.deepEqual(parsePutAway(saved), added);
+  assert.deepEqual(parsePutAway("not json"), []);
+  const withDismissal = { ...entry("thr_f000001", 1), before: { ...before, dismissal: { at: 5, key: "k", untilReply: true } } };
+  assert.deepEqual(parsePutAway(JSON.stringify([withDismissal])), [withDismissal]);
+});
+
+test("8 Dec: a row a dismissal still hides stays in Put away after a new turn", () => {
+  const before = { dismissal: null, seen: null, held: null, markedRead: false };
+  const dismissed = { thr_ask0001: { at: 2_000, key: "draft" } };
+  const entry: PutAway = { id: "thr_ask0001", group: "asking", at: 2_100, attentionAt: 2_000, before };
+  // A new turn asks the same thing word for word: still put away by the
+  // dismissal, so it's in neither Waiting nor (before the fix) Put away.
+  const again = thread("thr_ask0001", { lastReadAt: 3_500, latestAttentionAt: 3_000 });
+  const replyAsks = new Map([["thr_ask0001", { kind: "go-ahead" as const, key: "draft", repeat: false }]]);
+  const { rows, hidden } = waitingAndHidden(input([again], { replyAsks, dismissed }));
+  assert.deepEqual(groups(rows), []);
+  assert.deepEqual([...hidden], ["thr_ask0001"]);
+  assert.equal(sameTurnAs(entry, again), false);
+  assert.deepEqual(offeredPutAway([entry], [again], rows, hidden, dismissed), [entry]);
+  // Brought back after the new turn: the dismissal's cleared, and it's asking again.
+  assert.deepEqual(groups(buildWaiting(input([again], { replyAsks, dismissed: withEntry(dismissed, entry.id, null) }))), ["asking:thr_ask0001"]);
+  // A reworded still-owed line held back until you reply: the same.
+  const owedAway = { thr_ask0001: { at: 2_000, key: "owed", untilReply: true } };
+  const owed = new Map([["thr_ask0001", { kind: "question" as const, key: "owed2", repeat: true }]]);
+  assert.deepEqual([...waitingAndHidden(input([again], { replyAsks: owed, dismissed: owedAway })).hidden], ["thr_ask0001"]);
+  // Something new, so Waiting lists it: not hidden, not offered.
+  const fresh = new Map([["thr_ask0001", { kind: "question" as const, key: "new", repeat: false }]]);
+  const shown = waitingAndHidden(input([again], { replyAsks: fresh, dismissed }));
+  assert.deepEqual(groups(shown.rows), ["asking:thr_ask0001"]);
+  assert.equal(shown.hidden.size, 0);
+  assert.deepEqual(offeredPutAway([entry], [again], shown.rows, shown.hidden, dismissed), []);
+  // Nothing asked any more: not hidden, and the offer ends with the turn.
+  const quiet = waitingAndHidden(input([again], { replyAsks: new Map([["thr_ask0001", null]]), dismissed }));
+  assert.equal(quiet.hidden.size, 0);
+  assert.deepEqual(offeredPutAway([entry], [again], quiet.rows, quiet.hidden, dismissed), []);
+  // Hidden by a dismissal from before Put away: offered from the dismissal.
+  const offered = offeredPutAway([], [again], rows, hidden, dismissed);
+  assert.deepEqual(offered, [{ id: "thr_ask0001", group: "asking", at: 2_000, attentionAt: 2_000, before }]);
+  // Busy with background work and still put away: Working, not hidden.
+  const busy = thread("thr_ask0001", { lastReadAt: 3_500, latestAttentionAt: 3_000, activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 1 } });
+  assert.equal(waitingAndHidden(input([busy], { replyAsks, dismissed })).hidden.size, 0);
 });

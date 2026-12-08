@@ -410,6 +410,42 @@ export const CSS = `
 .sb-state[data-status="working"] {
   color: var(--foreground, var(--ink));
 }
+/* Put away: rows taken off Waiting with ×, each with a button back to its group. */
+.sb-asks + .sb-asks {
+  margin-top: 0.375rem;
+}
+.sb-put-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: 0.5rem;
+}
+.sb-put-row > .sb-ask {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  margin-right: 0;
+}
+.sb-bring-back {
+  flex: none;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  cursor: default;
+}
+.sb-bring-back:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.sb-bring-back:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: 1px;
+}
 /* Today's front desk, first in Today's asks. */
 .sb-ask[data-desk] .sb-ask-text {
   font-weight: 600;

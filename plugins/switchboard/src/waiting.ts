@@ -532,20 +532,179 @@ export function dismissAsk(
 }
 
 /**
- * Whether a dismissed ask is still put away. A still-owed line: until you've
- * sent something in the thread since. Anything else: until the thread's
- * attention time moves on and its reply asks something new (a different key).
+ * Whether a dismissed ask is still put away. Until the thread's attention
+ * time moves on and its reply asks something new (a different key). After a
+ * still-owed line was put away, the same goes for a new ask, but a still-owed
+ * line, however it's reworded, stays put away until you've sent something in
+ * the thread since. (Before 8 Dec that held back every later ask in the
+ * thread too, so a new draft waiting for "send" never showed.)
  */
 export function stillDismissed(
   dismissal: Dismissal | undefined,
   attentionAt: number,
   key: string,
   repliedSinceDismissal = false,
+  repeat = false,
 ): boolean {
   if (dismissal === undefined) return false;
-  if (dismissal.untilReply === true) return !repliedSinceDismissal;
+  if (dismissal.untilReply === true) {
+    if (repliedSinceDismissal) return false;
+    if (repeat) return true;
+  }
   if (attentionAt <= dismissal.at) return true;
   return dismissal.key !== "" && dismissal.key === key;
+}
+
+/**
+ * What × on an Asking you row saves. A still-owed line is put away until you
+ * reply, and so is one put away earlier that you haven't replied to since:
+ * dismissing the thread's next ask doesn't bring the owed line back.
+ */
+export function nextDismissal(
+  previous: Dismissal | undefined,
+  at: number,
+  ask: AskRead | null,
+  repliedSincePrevious: boolean,
+): Dismissal {
+  const untilReply = ask?.repeat === true || (previous?.untilReply === true && !repliedSincePrevious);
+  return { at, key: ask?.key ?? "", ...(untilReply ? { untilReply: true } : {}) };
+}
+
+/**
+ * A Waiting row put away with ×, and what × changed, so Put away can bring it
+ * back: the dismissal, seen time and hold the thread had before, and whether
+ * × marked it read in bb.
+ */
+export interface PutAway {
+  id: string;
+  /** The group it was in. */
+  group: WaitingGroup;
+  /** When × was pressed. */
+  at: number;
+  /** The thread's attention time then: a new turn since ends the offer. */
+  attentionAt: number;
+  before: {
+    dismissal: Dismissal | null;
+    seen: number | null;
+    held: number | null;
+    markedRead: boolean;
+  };
+}
+
+/** How many put-away rows are kept, newest first. */
+export const PUT_AWAY_LIMIT = 20;
+
+const GROUPS = new Set<string>(GROUP_ORDER);
+
+function finite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** The put-away list as saved, newest first, dropping anything malformed. */
+export function parsePutAway(raw: string | null): PutAway[] {
+  if (raw === null) return [];
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const out: PutAway[] = [];
+  for (const item of value) {
+    const entry = record(item);
+    const before = record(entry?.before);
+    if (entry === null || before === null) continue;
+    const { id, group } = entry;
+    const at = finite(entry.at);
+    const attentionAt = finite(entry.attentionAt);
+    if (typeof id !== "string" || !/^thr_[a-z0-9]+$/.test(id)) continue;
+    if (typeof group !== "string" || !GROUPS.has(group) || at === null || attentionAt === null) continue;
+    const dismissal = record(before.dismissal);
+    const dismissalAt = finite(dismissal?.at);
+    out.push({
+      id,
+      group: group as WaitingGroup,
+      at,
+      attentionAt,
+      before: {
+        dismissal:
+          dismissal === null || dismissalAt === null
+            ? null
+            : {
+                at: dismissalAt,
+                key: typeof dismissal.key === "string" ? dismissal.key : "",
+                ...(dismissal.untilReply === true ? { untilReply: true } : {}),
+              },
+        seen: finite(before.seen),
+        held: finite(before.held),
+        markedRead: before.markedRead === true,
+      },
+    });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/** The list with one more put away: one entry a thread, active threads only, newest first. */
+export function addPutAway(
+  list: readonly PutAway[],
+  entry: PutAway,
+  activeIds: ReadonlySet<string>,
+): PutAway[] {
+  const rest = list.filter((item) => item.id !== entry.id && activeIds.has(item.id));
+  return [entry, ...rest].sort((a, b) => b.at - a.at).slice(0, PUT_AWAY_LIMIT);
+}
+
+/**
+ * The put-away rows to offer back: active threads that aren't already back in
+ * Waiting, and either haven't finished a turn since (after one, Waiting judges
+ * the thread afresh) or are still kept out by a dismissal (`hidden`, from
+ * `waitingAndHidden`: the same ask again, or a reworded still-owed line). An
+ * ask hidden by a dismissal with no entry (put away before 0.2.14) is offered
+ * too, from its dismissal.
+ */
+export function offeredPutAway(
+  list: readonly PutAway[],
+  threads: readonly WaitingFacts[],
+  rows: readonly WaitingRow[],
+  hidden: ReadonlySet<string> = new Set(),
+  dismissed: Readonly<Record<string, Dismissal>> = {},
+): PutAway[] {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const listed = new Set(rows.map((row) => row.id));
+  const out = list.filter((entry) => {
+    const thread = byId.get(entry.id);
+    if (thread === undefined || thread.isHidden || thread.isArchived || listed.has(entry.id)) return false;
+    return attentionOf(thread) <= entry.attentionAt || hidden.has(entry.id);
+  });
+  const have = new Set(list.map((entry) => entry.id));
+  for (const id of hidden) {
+    const dismissal = dismissed[id];
+    if (have.has(id) || listed.has(id) || dismissal === undefined) continue;
+    out.push({
+      id,
+      group: "asking",
+      at: dismissal.at,
+      attentionAt: dismissal.at,
+      before: { dismissal: null, seen: null, held: null, markedRead: false },
+    });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/**
+ * Whether the thread has finished no turn since a row was put away. Bringing
+ * back a row whose thread has moved on only clears its dismissal: its seen
+ * time, hold and read state belong to the turn it was put away on.
+ */
+export function sameTurnAs(entry: PutAway, thread: WaitingFacts): boolean {
+  return attentionOf(thread) <= entry.attentionAt;
+}
+
+/** One thread's entry in a per-thread map set to a value, or cleared. */
+export function withEntry<T>(map: Readonly<Record<string, T>>, id: string, value: T | null): Record<string, T> {
+  const { [id]: _gone, ...rest } = map;
+  return value === null ? rest : { ...rest, [id]: value };
 }
 
 function asAskRead(value: ReplyAsk | AskRead | null | undefined): AskRead | null {
@@ -607,6 +766,15 @@ function askingReason(thread: WaitingFacts, child: boolean): WaitingRow["asking"
 
 /** The threads needing a look, each in its group, newest first within a group. */
 export function buildWaiting(input: WaitingInput): WaitingRow[] {
+  return waitingAndHidden(input).rows;
+}
+
+/**
+ * `buildWaiting`'s rows, and the threads a dismissal is keeping out of them:
+ * an ask put away with × that it would otherwise list. Put away offers those
+ * back for as long as that lasts, a new turn or not.
+ */
+export function waitingAndHidden(input: WaitingInput): { rows: WaitingRow[]; hidden: Set<string> } {
   const { threads, finishedInPanes, seen, turns, isRelay, keep } = input;
   const held = input.held ?? {};
   const replyAsks = input.replyAsks ?? new Map<string, ReplyAsk | AskRead | null>();
@@ -614,18 +782,25 @@ export function buildWaiting(input: WaitingInput): WaitingRow[] {
   const visible = threads.filter((thread) => !thread.isHidden && !thread.isArchived);
   const ids = listedIds(threads);
   const rows: WaitingRow[] = [];
+  const hidden = new Set<string>();
   for (const thread of visible) {
     const child = thread.parentThreadId !== null && ids.has(thread.parentThreadId);
     const base = { id: thread.id, attentionAt: attentionOf(thread) };
     const asking = askingReason(thread, child);
     const dismissal = dismissed[thread.id];
-    const putAway = (key: string) =>
-      stillDismissed(
+    const listedBefore = rows.length;
+    let blocked = false;
+    const putAway = (key: string, repeat = false) => {
+      const away = stillDismissed(
         dismissal,
         base.attentionAt,
         key,
         dismissal !== undefined && repliedSince(turns.get(thread.id) ?? [], dismissal.at),
+        repeat,
       );
+      if (away) blocked = true;
+      return away;
+    };
     if (asking !== null && !(asking !== "question" && putAway(""))) {
       rows.push({
         ...base,
@@ -641,7 +816,7 @@ export function buildWaiting(input: WaitingInput): WaitingRow[] {
     const ask = asAskRead(replyAsks.get(thread.id));
     // Busy, but only with background work after the turn finished: a reply
     // that asks you something still comes first.
-    const asksFirst = ask !== null && !isTurnRunning(thread) && !putAway(ask.key);
+    const asksFirst = ask !== null && !isTurnRunning(thread) && !putAway(ask.key, ask.repeat);
     if (isBusy(thread) && !asksFirst) {
       rows.push({
         ...base,
@@ -654,7 +829,7 @@ export function buildWaiting(input: WaitingInput): WaitingRow[] {
     }
     const unread = hasUnread(thread, finishedInPanes, seen);
     const kept = keep !== null && keep.id === thread.id ? keep.group : null;
-    if (ask !== null && !putAway(ask.key)) {
+    if (ask !== null && !putAway(ask.key, ask.repeat)) {
       // The reply asks you something: Asking you, read or not, until you
       // send something in it. Reading it isn't answering it, and a thread you
       // were watching when it finished was never unread at all.
@@ -676,11 +851,11 @@ export function buildWaiting(input: WaitingInput): WaitingRow[] {
       // it's the chat in the slide.
       rows.push({ ...base, group: "held", verdict: { kind: "unknown" }, parentId: null, asking: null });
     }
+    if (blocked && rows.length === listedBefore) hidden.add(thread.id);
   }
   const rank = new Map(GROUP_ORDER.map((group, index) => [group, index]));
-  return rows.sort(
-    (a, b) => rank.get(a.group)! - rank.get(b.group)! || b.attentionAt - a.attentionAt,
-  );
+  rows.sort((a, b) => rank.get(a.group)! - rank.get(b.group)! || b.attentionAt - a.attentionAt);
+  return { rows, hidden };
 }
 
 /**

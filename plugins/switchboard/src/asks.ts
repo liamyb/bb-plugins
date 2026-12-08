@@ -265,8 +265,9 @@ export function readAsk(text: string | null): AskRead | null {
   const paragraphs = proseParagraphs(text);
   const prose = paragraphs.join("\n\n");
   if (buttons.some((label) => GO_LABEL.test(label))) return ask("go-ahead", buttons.join("|"));
-  const say = SAY_GO.exec(prose);
-  if (say !== null) return ask("go-ahead", say[0]);
+  // Keyed on its paragraph, not just "say "send"", which every draft has.
+  const say = paragraphs.find((paragraph) => SAY_GO.test(paragraph));
+  if (say !== undefined) return ask("go-ahead", say);
   if (buttons.length > 0) return ask("question", buttons.join("|"));
   const form = blocks.find((block) => /\b(Form|Plan|Decision)\s*\(/.test(block));
   if (form !== undefined) return ask("question", form);

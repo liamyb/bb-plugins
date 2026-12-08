@@ -107,7 +107,16 @@ agent repeating the same "Still waiting on you" line word for word doesn't bring
 one Asking you row without a × is bb's own pending question, since that thread is stopped
 until it's answered. A line saying something's still owed ("Still waiting on you from my last
 reply: …") stays dismissed until you send something in the thread, since agents reword it each
-turn. The count beside Waiting and the rail badge always match the Asking you and Updates
+turn, but a new ask in a later turn (a fresh draft waiting for "send", say) still shows.
+
+Changed your mind? Put away, under the groups and folded like Today's asks, lists each row you've
+taken off with ×, with when (the time today, the day before that). Its button (↩ Asking you,
+↩ Updates and so on) brings the row back to the group it was in, by undoing what × did: the
+put-away ask, the seen mark, the hold and, if × marked it read, bb's read state. Clicking the
+title opens the thread. Once the thread finishes another turn, Waiting judges it afresh and it
+leaves the list, unless your × is still what's keeping it out: an ask repeated word for word, or
+a reworded still-owed line, stays in Put away, and ↩ then clears the dismissal. An ask you
+dismissed before Put away existed shows there too while it's hidden. The count beside Waiting and the rail badge always match the Asking you and Updates
 groups.
 
 **What "haven't read" means.** bb's own unread state, plus one case bb can't see: bb marks any

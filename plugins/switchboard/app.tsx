@@ -107,12 +107,20 @@ import {
   canDismiss,
   countedRows,
   dismissAsk,
+  nextDismissal,
+  repliedSince,
+  addPutAway,
+  offeredPutAway,
+  parsePutAway,
+  withEntry,
+  type PutAway,
   ledgerStatus,
   parseDismissed,
   type Dismissal,
   asksWanted,
   badgeFor,
-  buildWaiting,
+  waitingAndHidden,
+  sameTurnAs,
   chainCheck,
   chainWanted,
   findDesk,
@@ -226,6 +234,8 @@ const KEYS = {
   dismissed: "bb-plugin-switchboard:dismissed-asks",
   slideMemory: "bb-plugin-switchboard:slide-memory",
   asksOpen: "bb-plugin-switchboard:asks-open",
+  putAway: "bb-plugin-switchboard:put-away",
+  putAwayOpen: "bb-plugin-switchboard:put-away-open",
   slideOut: "bb-plugin-switchboard:slide-out",
   panelFiles: "bb-plugin-switchboard:panel-files",
 } as const;
@@ -565,6 +575,12 @@ const seenStore = (() => {
       writeStorage("local", KEYS.seen, JSON.stringify(value));
       for (const listener of listeners) listener();
     },
+    /** One thread's seen time put back as it was (Put away), or cleared. */
+    set(threadId: string, at: number | null) {
+      value = withEntry(seenStore.get(), threadId, at);
+      writeStorage("local", KEYS.seen, JSON.stringify(value));
+      for (const listener of listeners) listener();
+    },
   };
 })();
 
@@ -612,6 +628,10 @@ const stillStore = (() => {
       if (!threadIds.some((id) => before[id] !== undefined)) return;
       save(withoutHolds(before, threadIds));
     },
+    /** One thread's hold put back as it was (Put away), or cleared. */
+    set(threadId: string, at: number | null) {
+      save(withEntry(stillStore.get(), threadId, at));
+    },
   };
 })();
 
@@ -648,6 +668,52 @@ const dismissStore = (() => {
       value = dismissAsk(dismissStore.get(), threadId, dismissal, activeIds);
       writeStorage("local", KEYS.dismissed, JSON.stringify(value));
       notify();
+    },
+    /** One thread's dismissal put back as it was (Put away), or cleared. */
+    set(threadId: string, dismissal: Dismissal | null) {
+      value = withEntry(dismissStore.get(), threadId, dismissal);
+      writeStorage("local", KEYS.dismissed, JSON.stringify(value));
+      notify();
+    },
+  };
+})();
+
+/**
+ * Rows put away with ×, newest first, with what × changed (src/waiting.ts
+ * `PutAway`), so Put away can bring one back. localStorage, so every window
+ * agrees.
+ */
+const putAwayStore = (() => {
+  let value: PutAway[] | null = null;
+  const listeners = new Set<Listener>();
+  const save = (next: PutAway[]) => {
+    value = next;
+    writeStorage("local", KEYS.putAway, JSON.stringify(next));
+    for (const listener of listeners) listener();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== KEYS.putAway) return;
+    value = parsePutAway(event.newValue);
+    for (const listener of listeners) listener();
+  };
+  return {
+    subscribe(listener: Listener) {
+      if (listeners.size === 0) window.addEventListener("storage", onStorage);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+      };
+    },
+    get(): PutAway[] {
+      value ??= parsePutAway(readStorage("local", KEYS.putAway));
+      return value;
+    },
+    add(entry: PutAway, activeIds: ReadonlySet<string>) {
+      save(addPutAway(putAwayStore.get(), entry, activeIds));
+    },
+    remove(threadId: string) {
+      save(putAwayStore.get().filter((entry) => entry.id !== threadId));
     },
   };
 })();
@@ -722,6 +788,9 @@ interface Waiting {
   sections: readonly PluginSidebarSection[];
   byId: ReadonlyMap<string, PluginSidebarThread>;
   rows: WaitingRow[];
+  /** Threads a dismissal keeps out of `rows` (src/waiting.ts `waitingAndHidden`). */
+  hidden: ReadonlySet<string>;
+  dismissed: Readonly<Record<string, Dismissal>>;
   summary: PanesSummary;
   senders: ReadonlyMap<string, SenderInfo | null>;
 }
@@ -845,9 +914,9 @@ function useWaiting(
     [held, released],
   );
 
-  const rows = useMemo(
+  const { rows, hidden } = useMemo(
     () =>
-      buildWaiting({
+      waitingAndHidden({
         threads,
         finishedInPanes: finished,
         seen,
@@ -860,7 +929,7 @@ function useWaiting(
       }),
     [threads, finished, seen, turns, isRelay, keep, stillHeld, replyAsks, dismissed],
   );
-  return { status, threads, sections, byId, rows, summary, senders };
+  return { status, threads, sections, byId, rows, hidden, dismissed, summary, senders };
 }
 
 /** The rail badge: how many threads are asking you or have replied. */
@@ -2001,6 +2070,75 @@ function TodaysAsks({ asks, desk, rows, activeIds, open, onToggle, onOpen }: Tod
                 >
                   {label}
                 </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+interface PutAwayListProps {
+  entries: readonly PutAway[];
+  open: boolean;
+  onToggle(open: boolean): void;
+  onOpen(threadId: string): void;
+  onBringBack(entry: PutAway): void;
+  titleOf(threadId: string): string;
+}
+
+/** When a row was put away: the time if today, otherwise the day ("7 Dec"). */
+function putAwayWhen(at: number): { short: string; spoken: string } {
+  const then = new Date(at);
+  if (then.toDateString() === new Date().toDateString()) {
+    const time = then.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    return { short: time, spoken: `at ${time}` };
+  }
+  const day = then.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return { short: day, spoken: `on ${day}` };
+}
+
+/**
+ * What you've put away with × since each thread's last turn, newest first,
+ * each with a button back to the group it was in.
+ */
+function PutAwayList({ entries, open, onToggle, onOpen, onBringBack, titleOf }: PutAwayListProps) {
+  return (
+    <details
+      className="sb-asks sb-put-away"
+      open={open}
+      onToggle={(event) => onToggle((event.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary className="sb-group-head" title="Rows you've taken off Waiting with ×, until each thread next finishes a turn">
+        <span>Put away</span>
+        <span className="sb-group-count">{entries.length}</span>
+      </summary>
+      <ul className="sb-ask-list">
+        {entries.map((entry) => {
+          const when = putAwayWhen(entry.at);
+          return (
+            <li key={entry.id} className="sb-put-row">
+              <button
+                type="button"
+                className="sb-ask"
+                title="Open it"
+                aria-label={`${titleOf(entry.id)}, put away ${when.spoken} from ${GROUP_LABEL[entry.group]}`}
+                onClick={() => onOpen(entry.id)}
+              >
+                <span className="sb-ask-time">{when.short}</span>
+                <span className="sb-ask-text">
+                  <ThreadTitle threadId={entry.id} />
+                </span>
+              </button>
+              <button
+                type="button"
+                className="sb-bring-back"
+                title={`Bring it back to ${GROUP_LABEL[entry.group]}`}
+                aria-label={`Bring ${titleOf(entry.id)} back to ${GROUP_LABEL[entry.group]}`}
+                onClick={() => onBringBack(entry)}
+              >
+                ↩ {GROUP_LABEL[entry.group]}
               </button>
             </li>
           );
@@ -3185,23 +3323,38 @@ function SwitchboardPage() {
   // up its kept place too.
   const dismissRow = useCallback(
     (id: string) => {
+      const row = rowsById.get(id);
+      const thread = byId.get(id);
+      if (row !== undefined && thread !== undefined) {
+        putAwayStore.add(
+          {
+            id,
+            group: row.group,
+            at: Date.now(),
+            attentionAt: row.attentionAt,
+            before: {
+              dismissal: dismissStore.get()[id] ?? null,
+              seen: seenStore.get()[id] ?? null,
+              held: stillStore.get()[id] ?? null,
+              markedRead: hasUnread(thread, new Set(summary.finishedThreadIds), {}),
+            },
+          },
+          activeIds,
+        );
+      }
       stillStore.release([id]);
       setOpened((current) => {
         if (current[id] === undefined) return current;
         const { [id]: _gone, ...rest } = current;
         return rest;
       });
-      const thread = byId.get(id);
       if (thread === undefined) return;
-      const row = rowsById.get(id);
       if (row?.group === "asking") {
         const reply = row.asking !== null && row.asking.startsWith("reply-");
         const ask = reply ? (askStore.get().get(id)?.ask ?? null) : null;
-        dismissStore.dismiss(
-          id,
-          { at: row.attentionAt, key: ask?.key ?? "", ...(ask?.repeat === true ? { untilReply: true } : {}) },
-          activeIds,
-        );
+        const previous = dismissStore.get()[id];
+        const replied = previous !== undefined && repliedSince(turnStore.get().get(id) ?? [], previous.at);
+        dismissStore.dismiss(id, nextDismissal(previous, row.attentionAt, ask, replied), activeIds);
       }
       seenStore.mark(id, thread.latestAttentionAt, activeIds);
       if (hasUnread(thread, new Set(summary.finishedThreadIds), {})) {
@@ -3210,6 +3363,38 @@ function SwitchboardPage() {
     },
     [byId, activeIds, summary.finishedThreadIds, sdk, rowsById],
   );
+  // Put away's ↩: undoes what × did, so Waiting's own rules put the thread back
+  // in the group it was in. After a new turn a dismissal is what's still
+  // hiding it, so that's cleared (an earlier one put back could hide it
+  // again), and the seen time, hold and read state, the old turn's, are left.
+  // An ask offered from a dismissal alone (no entry saved) only loses that.
+  const bringBack = useCallback(
+    (entry: PutAway) => {
+      const thread = byId.get(entry.id);
+      const same = thread !== undefined && sameTurnAs(entry, thread);
+      const saved = putAwayStore.get().some((item) => item.id === entry.id);
+      dismissStore.set(entry.id, same ? entry.before.dismissal : null);
+      if (same && saved) {
+        seenStore.set(entry.id, entry.before.seen);
+        stillStore.set(entry.id, entry.before.held);
+        if (entry.before.markedRead) {
+          void sdk.threads.markUnread({ threadId: entry.id }).catch(() => undefined);
+        }
+      }
+      putAwayStore.remove(entry.id);
+    },
+    [sdk, byId],
+  );
+  const putAwayList = useSyncExternalStore(putAwayStore.subscribe, putAwayStore.get);
+  const putAway = useMemo(
+    () => offeredPutAway(putAwayList, threads, waiting.rows, waiting.hidden, waiting.dismissed),
+    [putAwayList, threads, waiting.rows, waiting.hidden, waiting.dismissed],
+  );
+  const [putAwayOpen, setPutAwayOpen] = useState(() => readStorage("local", KEYS.putAwayOpen) === "1");
+  const togglePutAway = useCallback((open: boolean) => {
+    setPutAwayOpen(open);
+    writeStorage("local", KEYS.putAwayOpen, open ? "1" : "0");
+  }, []);
   const openFromWaiting = useCallback(
     (id: string, group: WaitingGroup | null) => {
       openThread(id);
@@ -3550,6 +3735,16 @@ function SwitchboardPage() {
           })}
         </ul>
       )}
+      {putAway.length > 0 ? (
+        <PutAwayList
+          entries={putAway}
+          open={putAwayOpen}
+          onToggle={togglePutAway}
+          onOpen={(threadId) => openFromWaiting(threadId, null)}
+          onBringBack={bringBack}
+          titleOf={titleOf}
+        />
+      ) : null}
       {desk !== null || (asks !== null && asks.length > 0) ? (
         <TodaysAsks
           asks={asks ?? []}

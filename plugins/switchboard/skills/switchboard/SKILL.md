@@ -152,7 +152,25 @@ thread:
   waiting on you from my last reply" or a closing hand-over) is dismissed `untilReply`: away
   until you send something in the thread (`repliedSince` on its turns, which `turnsWanted`
   keeps reading), because agents reword these each turn and a key wouldn't match (the review
-  found one thread repeating an ask over four turns in three wordings).
+  found one thread repeating an ask over four turns in three wordings). That holds back only
+  still-owed lines: a later turn's new ask (not `repeat`, a different key) still shows (0.2.14;
+  before, an owed line put away at 10:14 on 8 Dec hid a new email draft waiting for "send"
+  until Liam typed in the thread). × on that new ask carries `untilReply` forward
+  (`nextDismissal`) while you haven't replied since, so the owed line stays away too. A
+  `say "…"` ask is keyed on its paragraph, not the bare phrase, which every draft shares.
+- **Put away** (0.2.14, Liam's ask on 8 Dec for an undismiss): every × saves a `PutAway`
+  (localStorage `bb-plugin-switchboard:put-away`, newest first, one a thread, at most 20): the
+  group, when, the row's attention time, and what × changed (the thread's `Dismissal`, seen time
+  and hold before it, and whether it marked the thread read). The folded Put away list under the
+  groups (`PutAwayList`, open state in `put-away-open`) shows `offeredPutAway`: active threads
+  not back in Waiting whose attention hasn't moved since, or that a dismissal still hides
+  (`waitingAndHidden` returns `hidden` beside the rows: an ask kept out by `stillDismissed`,
+  so an ask repeated word for word or a reworded still-owed line stays offered after a new
+  turn). A hidden ask with no entry (dismissed before Put away) is offered from its dismissal.
+  ↩ on the same turn (`sameTurnAs`) puts each store back as it was (`withEntry`) and calls
+  `threads.markUnread` if × marked it read; after a new turn, or for an entry made from a
+  dismissal, it only clears the dismissal, since putting an earlier one back could hide the
+  ask again. Rows from an earlier day show the day, not the time.
 - **Kept place:** the group each chat on the slide's trail was opened from is kept per thread
   (`opened`, saved in `pageState.opened`), so ← back to a chat, or a remount when the side
   panel slides out, gives it its place again; cleared when the slide closes. Before 0.2.13 one
@@ -419,6 +437,10 @@ window.
   and run the `agentMessage` text through `replyAsk` in `src/asks.ts`. A miss is a phrasing the
   rules don't know yet; add it to `src/asks.test.ts` with neutral names and widen the rule.
   On 0.2.12 or earlier, a reply read while it landed never showed at all (fixed in 0.2.13).
+  If the reply does read as an ask, check the thread's entry in localStorage
+  `bb-plugin-switchboard:dismissed-asks` (in the app, `~/Library/Application Support/bb/Local
+  Storage/leveldb`, snappy-compressed): on 0.2.13 an `untilReply` entry hid every later ask
+  until you typed in the thread (fixed in 0.2.14).
 - A thread isn't listed: check it's open in a pane of a bb window whose overlay is running
   (`bb plugin list` shows switchboard running), or pick All.
 - A thread is in FYI but should be a Reply: its unread turns all came from another thread

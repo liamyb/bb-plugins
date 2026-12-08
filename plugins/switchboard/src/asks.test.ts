@@ -214,3 +214,14 @@ test("the reply is the last agent message of the newest finished turn", () => {
   assert.equal(finalMessage([{ seq: 10, type: "turn/completed" }, { seq: 9, type: "turn/completed" }]), null);
   assert.equal(finalMessage(null), null);
 });
+
+test("8 Dec: two drafts that each ask you to say \"send\" don't share a key", () => {
+  const first = readAsk('Here\'s the draft.\n\nOnce you say "send", I\'ll go in this order:\n1. Post the message.');
+  const second = readAsk('Here\'s the reply.\n\nBefore you say "send", check two things:\n- **What you\'re committing to:** two dates.');
+  assert.equal(first?.kind, "go-ahead");
+  assert.equal(second?.kind, "go-ahead");
+  assert.notEqual(first?.key, second?.key);
+  // The same paragraph word for word on its next turn: the same ask.
+  const again = readAsk('Here\'s the new version.\n\nBefore you say "send", check two things:\n- **What you\'re committing to:** two dates.');
+  assert.equal(again?.key, second?.key);
+});
