@@ -76,10 +76,3 @@ export function sendBlocker(
   if (text.trim().length === 0 && files.length === 0) return "Type what the desk should pick up";
   return null;
 }
-
-/** The toast after a send. */
-export function sentNote(delivery: "sent" | "queued", deskTitle: string): { title: string; description?: string } {
-  return delivery === "queued"
-    ? { title: `Queued for ${deskTitle}`, description: "It's busy, so it'll pick this up when it finishes." }
-    : { title: `Sent to ${deskTitle}` };
-}

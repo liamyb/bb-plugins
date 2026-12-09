@@ -465,6 +465,13 @@ test("the tally and the rail badge count Asking you and Replies", () => {
     tone: "warning",
     label: "Switchboard: 1 thread asking you, 1 update",
   });
+  // The desk's answers to Ask the desk count too.
+  assert.deepEqual(badgeFor(counts, 2), {
+    count: 4,
+    tone: "warning",
+    label: "Switchboard: 1 thread asking you, 2 desk answers, 1 update",
+  });
+  assert.deepEqual(badgeFor({ asking: 0, replies: 0, held: 0, fyi: 0, working: 0 }, 1)?.label, "Switchboard: 1 desk answer");
   assert.deepEqual(badgeFor({ asking: 0, replies: 3, held: 0, fyi: 2, working: 1 }), {
     count: 3,
     tone: "neutral",

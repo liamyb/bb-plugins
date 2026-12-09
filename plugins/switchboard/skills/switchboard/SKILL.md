@@ -1,6 +1,6 @@
 ---
 name: switchboard
-description: What the Switchboard bb plugin is, its settings, its Waiting view (with Still with you) and rail badge, its Ask the desk button (a box that sends the front desk a request without leaving your chat) and usage gauge, the side panel sliding out of the narrow window and its Open in browser button, thread links in the slide, its Commit button, and how its "open in a pane" relay works. Use when the user asks about Switchboard, sending the desk a request from Switchboard, the compact chat list, the small second bb window, the Waiting view, the count on its rail icon, Ask the desk, the usage rings in its title bar, the window widening when the side panel opens, opening the side panel's tab in the browser (the globe button), thread links opening in the slide, committing from the slide or where bb's Commit button went, why a thread you've already read is still in Waiting under Still with you, or why a thread does or doesn't appear in it.
+description: What the Switchboard bb plugin is, its settings, its Waiting view (with Still with you) and rail badge, its Ask the desk button (a box that sends the front desk a request without leaving your chat, and shows what the desk did with it) and the Desk answers group, its usage gauge, the side panel sliding out of the narrow window and its Open in browser button, thread links in the slide, its Commit button, and how its "open in a pane" relay works. Use when the user asks about Switchboard, sending the desk a request from Switchboard, the compact chat list, the small second bb window, the Waiting view, the count on its rail icon, Ask the desk, where the desk's answer to something sent from Ask the desk went, Desk answers or "Your last asks", the usage rings in its title bar, the window widening when the side panel opens, opening the side panel's tab in the browser (the globe button), thread links opening in the slide, committing from the slide or where bb's Commit button went, why a thread you've already read is still in Waiting under Still with you, or why a thread does or doesn't appear in it.
 ---
 
 # Switchboard
@@ -86,6 +86,10 @@ thread:
     reading that matches the thread's current one, so a new turn's stale ask doesn't flash
     amber while it's re-read; a failed read is retried after 10s.
 - **Working:** busy, by the same rule as the Panes view.
+- **Desk answers (0.2.15):** not from `buildWaiting`. Each ask sent from the Ask the desk box
+  that the desk has finished and the user hasn't seen, from `useDeskAnswers` (see "Desk
+  answers" below). Rendered after Asking you, `data-group="answer"`, ↩ for answered and → for
+  routed.
 - **Updates (group `reply`, formerly Replies) / FYI:** not busy, unread, and asking nothing. Unread is bb's `isUnread`, `latestAttentionAt` after
   `lastReadAt`, or the thread being in the server's `finishedThreadIds` (it finished in a pane
   while that pane, or its window, wasn't focused; each window's overlay works this out with
@@ -184,6 +188,9 @@ thread:
 - **Counts:** the count beside Waiting leaves out the open chat's row once it's read only when
   it's an Update or FYI kept in place for being open (`countedRows`). Before 0.2.13 it left out
   any read open chat, so with a read ask open it showed one fewer than Asking you listed.
+  Since 0.2.15 it adds the unread desk answers, and leaves out the desk's own Updates or FYI
+  row while the desk's latest finished turn answered a box ask (`latestTurnAnswersAsk`,
+  `withoutRepeatedDesk`), since Desk answers already lists it.
 
 Today's asks: headed by today's front desk thread (below) with its status, then
 `<askLedgerFolder>/<YYYY-MM-DD>.jsonl` (local date), read with `files.read` every 60 seconds
@@ -206,15 +213,65 @@ Today's desk is `findDesk` in `src/waiting.ts`: the pinned, visible, top-level, 
 the `frontDesk` section with the latest `pinnedAt`, or with none pinned the newest by
 `createdAt`. Ask the desk opens `AskDeskPopup` (pure parts in `src/ask.ts`): a compose card
 under the button. Enter sends the text and any attachments to the desk with
-`sdk.threads.send({ threadId, input, mode: "queue-if-active" })`
-(`POST /api/v1/threads/<id>/send`), so an idle desk starts a turn and a busy one queues it;
-the toast says which. The desk is resolved when you send. Pasted, dropped or picked files go up
+`sdk.threads.send({ threadId, input, mode: "queue-if-active", originPluginId: "switchboard" })`
+(`POST /api/v1/threads/<id>/send`), so an idle desk starts a turn and a busy one queues it.
+The desk is resolved when you send. Since 0.2.15 there's no toast: the card stays open with
+the draft cleared and focused, and the send is saved to `sentAskStore` for "Your last asks"
+(below). Pasted, dropped or picked files go up
 first with `sdk.projects.attachments.upload` to the desk's project
 (`POST /api/v1/projects/<id>/attachments`) and are sent as `localImage` or `localFile` parts;
 Send waits until every upload has finished, and a failed one has to be removed. Escape or a
 click outside closes the card and keeps the draft in page state (not across a reload). "Open
 the desk" in the card opens the desk thread in the slide (marking it read), the button's old
 behaviour. The + beside the button is New chat. With no desk, the main button is New chat.
+
+## Desk answers (0.2.15)
+
+Liam's ask on 8 Dec, via the front desk: he uses Ask the desk a lot, moves on, and never sees
+the answer. A thread per ask was turned down; he agreed to these two instead. Pure rules in
+`src/deskanswers.ts`, wiring in `useDeskAnswers`.
+
+- **The marker.** The box sends with `originPluginId: DESK_ASK_ORIGIN` (`"switchboard"`), which
+  bb records on the desk's `client/turn/requested` event (`data.originPluginId`). A queued
+  message keeps it once drained. A retry (`retryOfRequestId`) has none, so it inherits its
+  original's.
+- **Sent asks.** `sentAskStore` keeps `{deskId, at, text, delivery}` in localStorage
+  (`bb-plugin-switchboard:desk-asks`, 48 hours, at most 20), shared by every window, so a send
+  shows as Queued or Working before the desk's events have it.
+- **The desk's log.** `deskLogStore` reads `threads.events.list` for `client/turn/requested`,
+  `turn/input/accepted` and `turn/completed` (100 a page, newest first, up to 4 pages back to
+  the oldest sent ask) for today's desk (`findDesk`) and any desk a sent ask went to, keyed on
+  the thread's status, attention and update times, plus a 20-second tick while an ask is
+  queued or working. `parseDeskLog` pairs requests with turns (steered input joins the open
+  turn via `turn/input/accepted`'s `clientRequestId`). `deskAsks` matches sent asks to marked
+  requests by text (one drained request can absorb several sent asks), else by time within 10
+  minutes, and gives each ask `queued`, `working`, `done` or `stopped`.
+- **The answer.** `deskReplyStore` reads `item/completed` from the turn's start to its end
+  (oldest first) for the box's five asks and any unread one. `collectReply` keeps the
+  `agentMessage` text and the hand-offs from `commandExecution` items: `bb thread tell
+  <thr_…>`, or `bb thread spawn` with the new id in its output (`--help` and failed commands
+  don't count). `deskAnswer` gives the one line: code blocks, preamble paragraphs ("Still
+  waiting on you…", "Done:"), tables and lists skipped, a lead-in cut at its list, markdown
+  turned to plain text, the first sentence, 220 characters at most. `routedTo` is the first
+  thread the reply names (an `@thread:` link or a `Threads([...])` card) that's also a
+  hand-off, else the first hand-off. A Threads card on its own isn't a route.
+- **Status.** `deskAskStatus`: Queued, Working, Answered, Routed or Stopped (a cancelled or
+  failed turn).
+- **Unread.** `answerUnread`: an answered or routed ask stays in Waiting until it's in the
+  seen map (`bb-plugin-switchboard:desk-answers-seen`, set by opening it from Switchboard or
+  ×), or the desk or the thread it was routed to has been read since the turn ended
+  (`readAfter`): the seen-store time at or after the turn's end (less 5s), or bb's `lastReadAt`
+  after it (or up to 5s before it while nothing newer is unread), unless the thread finished in
+  an unfocused pane. A later desk turn doesn't bring a read answer back. Seeing it in the box
+  doesn't count, on purpose.
+- **Opening.** A Desk answers row or a box ask opens the routed thread, else the desk, through
+  `openFromWaiting`, and marks the answer seen; the row keeps its place while that thread is
+  the slide's chat (`keptAnswer`).
+- **The box.** "Your last asks" (`.sb-deskpop-asks`) lists the newest five, each a button
+  with the time, `askLabel` (the first line, a quote mark dropped, a lone URL shown as "<host>
+  link"), the status and the answer or route underneath; unread ones are bold.
+- **The badge.** `badgeFor(tally(rows), answers)` adds unread answers to the count and "N desk
+  answers" to the label.
 
 The gauge is the nav panel's `headerContent` (right of the title bar), from
 `sdk.system.usageLimits()` (`GET /api/v1/system/usage-limits`): the `five-hour` and `weekly`
@@ -227,7 +284,8 @@ while the window isn't the active one (Liam couldn't find the reset times, 10 No
 is also `app-region: no-drag`, a safeguard: replaying bb's drag areas over a faked Mac window
 found the gauge already cut out of the title bar's drag strip.
 
-The rail badge (`experimental_useBadge` on the nav panel) is Asking you plus Updates, tone
+The rail badge (`experimental_useBadge` on the nav panel) is Asking you plus unread desk
+answers plus Updates, tone
 `warning` while anything is asking, computed in every window. Setting `railBadge` turns it off.
 
 ## Thread links and the slide-out panel
@@ -481,6 +539,17 @@ window.
 - Ask the desk's box says "It didn't send": the send was refused (the message is in the error);
   the text and files stay in the box. A file with a red border didn't upload: hover it for why,
   then remove it to send.
+- An ask in "Your last asks" stays Queued: the desk is still on an earlier turn. It moves to
+  Working when the desk takes it. One that vanishes was older than the desk's last 400 events
+  or 48 hours.
+- A Desk answers row reads "Reading the answer…": the reply's events haven't loaded yet, or
+  the read failed (tried again 10s later, when the list next changes). The row still opens the
+  desk.
+- A Desk answers row won't clear after reading the answer: it clears on reading the desk, or
+  the routed thread, in bb after the answer landed. Read in a pane you weren't looking at
+  doesn't count (the `finishedThreadIds` rule). × clears it either way.
+- An answer says Routed to the wrong thread: the desk ran `bb thread tell` or `spawn` on more
+  than one thread; the one its reply names first wins. Check the desk's commands in its turn.
 - A thread link in the slide opens in a new pane instead, in a window 768px or wider: Pane
   Keeper 0.4.0 catches plain clicks on thread links in any chat on `window`, before the slide's
   listener, then re-clicks the link with Cmd held, which Switchboard leaves to bb. Pane Keeper

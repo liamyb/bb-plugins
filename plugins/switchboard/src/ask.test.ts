@@ -1,7 +1,7 @@
 // Run with `npm test` (Node's own test runner; Node 23.6+ strips the types).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canSendToDesk, deskInput, sendBlocker, sentNote, type DeskAttachment } from "./ask.ts";
+import { canSendToDesk, deskInput, sendBlocker, type DeskAttachment } from "./ask.ts";
 
 const image: DeskAttachment = {
   type: "localImage",
@@ -45,12 +45,4 @@ test("Send waits for text or a file, and for every upload to finish", () => {
   assert.equal(sendBlocker("Look at this", [failed]), "Remove the file that didn't upload");
   assert.equal(sendBlocker("", []), "Type what the desk should pick up");
   assert.equal(sendBlocker("Look at this", [ready]), null);
-});
-
-test("the toast says whether the desk started on it or queued it", () => {
-  assert.deepEqual(sentNote("sent", "Front desk, 24 Nov"), { title: "Sent to Front desk, 24 Nov" });
-  assert.deepEqual(sentNote("queued", "Front desk, 24 Nov"), {
-    title: "Queued for Front desk, 24 Nov",
-    description: "It's busy, so it'll pick this up when it finishes.",
-  });
 });

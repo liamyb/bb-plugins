@@ -95,7 +95,37 @@ import {
   type WorkflowRun,
 } from "./src/current";
 import { FINAL_EVENT_LIMIT, FINAL_EVENT_TYPES, readTurnAsk, turnMessages, type AskRead } from "./src/asks";
-import { canSendToDesk, deskInput, sendBlocker, sentNote, type DeskAttachment } from "./src/ask";
+import { canSendToDesk, deskInput, sendBlocker, type DeskAttachment } from "./src/ask";
+import {
+  BOX_ASK_LIMIT,
+  DESK_ASK_ORIGIN,
+  DESK_ASK_STATUS_LABEL,
+  DESK_LOG_LIMIT,
+  DESK_LOG_PAGES,
+  DESK_LOG_TYPES,
+  readAfter,
+  REPLY_EVENT_TYPES,
+  addSentAsk,
+  answerUnread,
+  askLabel,
+  collectReply,
+  deskAnswer,
+  deskAskStatus,
+  deskAsks,
+  latestTurnAnswersAsk,
+  needsOlder,
+  parseAnswerSeen,
+  parseDeskLog,
+  parseSentAsks,
+  replyOf,
+  startReply,
+  type DeskAnswer,
+  type DeskAsk,
+  type DeskAskStatus,
+  type DeskLog,
+  type DeskReply,
+  type SentAsk,
+} from "./src/deskanswers";
 import { browserTarget, type BrowserTarget } from "./src/browser";
 import {
   ASK_STATUS_LABEL,
@@ -238,6 +268,8 @@ const KEYS = {
   putAwayOpen: "bb-plugin-switchboard:put-away-open",
   slideOut: "bb-plugin-switchboard:slide-out",
   panelFiles: "bb-plugin-switchboard:panel-files",
+  deskAsks: "bb-plugin-switchboard:desk-asks",
+  deskSeen: "bb-plugin-switchboard:desk-answers-seen",
 } as const;
 
 function readStorage(storage: "session" | "local", key: string): string | null {
@@ -719,6 +751,201 @@ const putAwayStore = (() => {
 })();
 
 /**
+ * What Ask the desk has sent (src/deskanswers.ts `SentAsk`), so an ask shows
+ * in the box the moment it's sent, before the desk's log has it. localStorage,
+ * so every window agrees.
+ */
+const sentAskStore = (() => {
+  let value: SentAsk[] | null = null;
+  const listeners = new Set<Listener>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== KEYS.deskAsks) return;
+    value = parseSentAsks(event.newValue, Date.now());
+    notify();
+  };
+  return {
+    subscribe(listener: Listener) {
+      if (listeners.size === 0) window.addEventListener("storage", onStorage);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+      };
+    },
+    get(): SentAsk[] {
+      value ??= parseSentAsks(readStorage("local", KEYS.deskAsks), Date.now());
+      return value;
+    },
+    add(ask: SentAsk) {
+      value = addSentAsk(sentAskStore.get(), ask, Date.now());
+      writeStorage("local", KEYS.deskAsks, JSON.stringify(value));
+      notify();
+    },
+  };
+})();
+
+/**
+ * The desk's answers you've opened from Switchboard or put away with ×, by
+ * ask, with when. localStorage, so every window agrees.
+ */
+const answerSeenStore = (() => {
+  let value: Record<string, number> | null = null;
+  const listeners = new Set<Listener>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== KEYS.deskSeen) return;
+    value = parseAnswerSeen(event.newValue, Date.now());
+    notify();
+  };
+  return {
+    subscribe(listener: Listener) {
+      if (listeners.size === 0) window.addEventListener("storage", onStorage);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+      };
+    },
+    get(): Record<string, number> {
+      value ??= parseAnswerSeen(readStorage("local", KEYS.deskSeen), Date.now());
+      return value;
+    },
+    mark(keys: readonly string[]) {
+      const before = answerSeenStore.get();
+      if (keys.every((key) => before[key] !== undefined)) return;
+      const now = Date.now();
+      const next = parseAnswerSeen(JSON.stringify(before), now);
+      for (const key of keys) next[key] ??= now;
+      value = next;
+      writeStorage("local", KEYS.deskSeen, JSON.stringify(next));
+      notify();
+    },
+  };
+})();
+
+/**
+ * Each desk's log (src/deskanswers.ts `parseDeskLog`): its requests and
+ * turns, read when its key changes (a turn starts or finishes, an ask is
+ * sent), newest first, going back a page at a time for an ask sent before the
+ * first page. Shared by every hook in this window.
+ */
+const deskLogStore = (() => {
+  const entries = new Map<string, { key: string; log: DeskLog }>();
+  const loading = new Map<string, string>();
+  const listeners = new Set<Listener>();
+  let snapshot: ReadonlyMap<string, DeskLog> = new Map();
+  const notify = () => {
+    snapshot = new Map([...entries].map(([id, entry]) => [id, entry.log]));
+    for (const listener of listeners) listener();
+  };
+  const store = {
+    subscribe(listener: Listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: () => snapshot,
+    ensure(sdk: Sdk, deskId: string, key: string, oldest: number | null) {
+      const busy = loading.get(deskId);
+      if (entries.get(deskId)?.key === key || busy === key || busy === `${key}:failed`) return;
+      loading.set(deskId, key);
+      void (async () => {
+        const rows: unknown[] = [];
+        let log: DeskLog = parseDeskLog([], true);
+        for (let page = 0; page < DESK_LOG_PAGES; page += 1) {
+          const before = rows.length === 0 ? null : Math.min(...rows.map((row) => Number((row as { seq?: unknown }).seq)));
+          const batch = await sdk.threads.events.list({
+            threadId: deskId,
+            types: DESK_LOG_TYPES,
+            order: "desc",
+            limit: String(DESK_LOG_LIMIT),
+            ...(before === null || !Number.isFinite(before) ? {} : { beforeSeq: String(before) }),
+          });
+          const list = Array.isArray(batch) ? (batch as unknown[]) : [];
+          rows.push(...list);
+          const complete = list.length < DESK_LOG_LIMIT;
+          log = parseDeskLog(rows, complete);
+          if (complete || !needsOlder(log, oldest)) break;
+        }
+        return log;
+      })()
+        .then((log) => {
+          if (loading.get(deskId) !== key) return;
+          entries.set(deskId, { key, log });
+          loading.delete(deskId);
+          notify();
+        })
+        .catch(() => {
+          // Tried again shortly, rather than only when something else changes.
+          if (loading.get(deskId) !== key) return;
+          loading.set(deskId, `${key}:failed`);
+          window.setTimeout(() => {
+            if (loading.get(deskId) !== `${key}:failed`) return;
+            loading.delete(deskId);
+            store.ensure(sdk, deskId, key, oldest);
+          }, 10_000);
+        });
+    },
+  };
+  return store;
+})();
+
+/**
+ * The desk's reply to each answered ask (src/deskanswers.ts `collectReply`),
+ * read once: a finished turn doesn't change.
+ */
+const deskReplyStore = (() => {
+  const entries = new Map<string, DeskReply>();
+  const loading = new Set<string>();
+  const listeners = new Set<Listener>();
+  let snapshot: ReadonlyMap<string, DeskReply> = new Map();
+  return {
+    subscribe(listener: Listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: () => snapshot,
+    ensure(sdk: Sdk, ask: DeskAsk) {
+      const turn = ask.turn;
+      if (turn === null || entries.has(ask.key) || loading.has(ask.key)) return;
+      loading.add(ask.key);
+      void (async () => {
+        let progress = startReply(turn.startSeq);
+        for (let page = 0; page < 20 && !progress.done; page += 1) {
+          const rows = await sdk.threads.events.list({
+            threadId: ask.deskId,
+            types: REPLY_EVENT_TYPES,
+            order: "asc",
+            afterSeq: String(progress.after),
+            limit: String(DESK_LOG_LIMIT),
+          });
+          progress = collectReply(progress, rows, turn.endSeq, DESK_LOG_LIMIT);
+        }
+        return replyOf(progress);
+      })()
+        .then((reply) => {
+          entries.set(ask.key, reply);
+          snapshot = new Map(entries);
+          for (const listener of listeners) listener();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          // A failed read is tried again when the hook next asks.
+          window.setTimeout(() => loading.delete(ask.key), 10_000);
+        });
+    },
+  };
+})();
+
+/**
  * The thread in this window's slide, while the slide is open. The page sets
  * it; the overlay in the same window treats it as one more pane, in view
  * whenever the window has focus, so a thread that finishes in the slide while
@@ -932,13 +1159,145 @@ function useWaiting(
   return { status, threads, sections, byId, rows, hidden, dismissed, summary, senders };
 }
 
-/** The rail badge: how many threads are asking you or have replied. */
+/** One ask sent with Ask the desk, with what came back (src/deskanswers.ts). */
+interface DeskAnswerView {
+  ask: DeskAsk;
+  status: DeskAskStatus;
+  /** What the desk said, once its reply's been read. */
+  answer: DeskAnswer | null;
+  /** Answered or routed and not looked at yet: listed in Waiting. */
+  unread: boolean;
+}
+
+interface DeskAnswers {
+  /** Every ask in the window, newest first. */
+  views: DeskAnswerView[];
+  /** Those listed in Waiting, newest first. */
+  unread: DeskAnswerView[];
+  /** Today's desk, while its Updates row would only repeat its latest answer. */
+  repeatingDesk: string | null;
+}
+
+/**
+ * The desk's answers to what you sent with Ask the desk: each ask, where it's
+ * got to, and the desk's reply in a line, read from the desk's own events
+ * (src/deskanswers.ts). Used by the page, for Waiting and the box, and by the
+ * rail badge.
+ */
+function useDeskAnswers(): DeskAnswers {
+  const { values } = useSettings();
+  const settings = parseSettings(values as Record<string, unknown> | undefined);
+  const { threads, sections } = useSidebarThreads();
+  const summary = usePanesSummary();
+  const sdk = useSdk();
+  const sent = useSyncExternalStore(sentAskStore.subscribe, sentAskStore.get);
+  const answerSeen = useSyncExternalStore(answerSeenStore.subscribe, answerSeenStore.get);
+  const seen = useSyncExternalStore(seenStore.subscribe, seenStore.get);
+  const logs = useSyncExternalStore(deskLogStore.subscribe, deskLogStore.get);
+  const replies = useSyncExternalStore(deskReplyStore.subscribe, deskReplyStore.get);
+  const byId = useMemo(() => new Map(threads.map((thread) => [thread.id, thread])), [threads]);
+  const deskId = useMemo(
+    () => findDesk(threads, sections, settings.frontDesk),
+    [threads, sections, settings.frontDesk],
+  );
+  const now = useNow(60_000);
+  // Bumped while an ask is queued or working, in case a turn starts and
+  // finishes without the desk's row changing in between.
+  const [tick, setTick] = useState(0);
+
+  // The desks to read: today's, and any an ask in the window went to (an
+  // earlier desk, archived since), each back to its oldest ask.
+  const wantedKey = useMemo(() => {
+    const oldest = new Map<string, number | null>();
+    if (deskId !== null) oldest.set(deskId, null);
+    for (const ask of sent) {
+      const before = oldest.get(ask.deskId);
+      oldest.set(ask.deskId, before === undefined || before === null ? ask.at : Math.min(before, ask.at));
+    }
+    return JSON.stringify(
+      [...oldest].map(([id, at]) => {
+        const thread = byId.get(id);
+        const facts =
+          thread === undefined ? "gone" : `${thread.status}:${thread.latestAttentionAt ?? ""}:${thread.updatedAt}`;
+        return { id, oldest: at, key: `${facts}:${at ?? ""}:${tick}` };
+      }),
+    );
+  }, [deskId, sent, byId, tick]);
+  useEffect(() => {
+    for (const { id, key, oldest } of JSON.parse(wantedKey) as { id: string; key: string; oldest: number | null }[]) {
+      deskLogStore.ensure(sdk, id, key, oldest);
+    }
+  }, [sdk, wantedKey]);
+
+  const asks = useMemo(() => deskAsks(logs, sent, now), [logs, sent, now]);
+  const pending = asks.some((ask) => ask.state === "queued" || ask.state === "working");
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => setTick((count) => count + 1), 20_000);
+    return () => window.clearInterval(timer);
+  }, [pending]);
+
+  // Read since an answer landed: opened from Switchboard (the seen map), or
+  // read in bb, unless that was in a pane you weren't looking at (readAfter).
+  const finished = useMemo(() => new Set(summary.finishedThreadIds), [summary.finishedThreadIds]);
+  const readSince = useCallback(
+    (threadId: string, at: number) => {
+      const thread = byId.get(threadId);
+      return readAfter(
+        {
+          seenAt: seen[threadId],
+          lastReadAt: thread?.lastReadAt ?? null,
+          isUnread: thread?.isUnread ?? true,
+          finishedInPane: finished.has(threadId),
+        },
+        at,
+      );
+    },
+    [seen, byId, finished],
+  );
+
+  // The replies the box shows, and those of answers not looked at yet.
+  useEffect(() => {
+    asks.forEach((ask, index) => {
+      if (ask.state !== "done" || ask.turn === null) return;
+      if (index < BOX_ASK_LIMIT || (answerSeen[ask.key] === undefined && !readSince(ask.deskId, ask.turn.endAt))) {
+        deskReplyStore.ensure(sdk, ask);
+      }
+    });
+  }, [sdk, asks, answerSeen, readSince]);
+
+  const titleOf = useCallback((threadId: string) => byId.get(threadId)?.displayTitle ?? null, [byId]);
+  return useMemo(() => {
+    const views = asks.map((ask): DeskAnswerView => {
+      const reply = replies.get(ask.key);
+      const answer = ask.state === "done" && reply !== undefined ? deskAnswer(reply, titleOf) : null;
+      const routedTo = answer?.routedTo ?? null;
+      return {
+        ask,
+        status: deskAskStatus(ask, routedTo),
+        answer,
+        unread: answerUnread(ask, routedTo, answerSeen, readSince),
+      };
+    });
+    const repeatingDesk = deskId !== null && latestTurnAnswersAsk(logs.get(deskId)) ? deskId : null;
+    return { views, unread: views.filter((view) => view.unread), repeatingDesk };
+  }, [asks, replies, titleOf, answerSeen, readSince, deskId, logs]);
+}
+
+/** Waiting's rows less the desk's Updates or FYI row, when that only repeats an answer listed under Desk answers. */
+function withoutRepeatedDesk(rows: readonly WaitingRow[], deskId: string | null): readonly WaitingRow[] {
+  if (deskId === null) return rows;
+  return rows.filter((row) => row.id !== deskId || (row.group !== "reply" && row.group !== "fyi"));
+}
+
+/** The rail badge: how many threads are asking you or have replied, and the desk's answers. */
 function useWaitingBadge(): ExperimentalBadge | null {
   const { values } = useSettings();
   const settings = parseSettings(values as Record<string, unknown> | undefined);
   const { status, rows } = useWaiting(settings.relaySections, null);
+  const answers = useDeskAnswers();
   if (!settings.railBadge || status !== "ready") return null;
-  return badgeFor(tally(rows));
+  return badgeFor(tally(withoutRepeatedDesk(rows, answers.repeatingDesk)), answers.unread.length);
 }
 
 /**
@@ -1928,6 +2287,87 @@ function WaitingRowView({
           ))}
         </ul>
       ) : null}
+    </li>
+  );
+}
+
+/** An ask's time: the time if today, otherwise the day ("7 Dec"). */
+function askTime(at: number): string {
+  const then = new Date(at);
+  return then.toDateString() === new Date().toDateString()
+    ? then.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    : then.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+/** The second line of an answered ask: the desk's answer in a line, or where it went. */
+function answerHint(view: DeskAnswerView, titleOf: (threadId: string) => string): string {
+  if (view.status === "routed" && view.answer?.routedTo) return `Routed to ${titleOf(view.answer.routedTo)}`;
+  return view.answer?.line ?? "Reading the answer…";
+}
+
+/** Where opening an ask goes: the thread it was routed to, otherwise the desk. */
+function answerTarget(view: DeskAnswerView): string {
+  return view.status === "routed" && view.answer?.routedTo ? view.answer.routedTo : view.ask.deskId;
+}
+
+interface DeskAnswerRowProps {
+  view: DeskAnswerView;
+  now: number;
+  selected: boolean;
+  titleOf(threadId: string): string;
+  onOpen(view: DeskAnswerView): void;
+  onDismiss(view: DeskAnswerView): void;
+}
+
+/**
+ * A Desk answers row: what you asked, and under it the desk's answer in a
+ * line, or the thread it routed it to. Opening it goes to that thread, or to
+ * the desk, in the slide; × puts it away.
+ */
+function DeskAnswerRowView({ view, now, selected, titleOf, onOpen, onDismiss }: DeskAnswerRowProps) {
+  const ask = askLabel(view.ask.text);
+  const hint = answerHint(view, titleOf);
+  const ago = view.ask.turn === null ? "" : formatAgo(now - view.ask.turn.endAt);
+  const routed = view.status === "routed";
+  return (
+    <li>
+      <div
+        className="sb-row sb-wrow"
+        data-group="answer"
+        data-status={view.status}
+        data-selected={selected ? "" : undefined}
+        style={{ marginLeft: "0.375rem" }}
+      >
+        <button
+          type="button"
+          className="sb-row-main"
+          title={[`You asked: ${view.ask.text}`, view.answer?.paragraph ?? ""].filter(Boolean).join("\n\n")}
+          aria-label={[ask, DESK_ASK_STATUS_LABEL[view.status], hint, ago].filter(Boolean).join(", ")}
+          aria-current={selected ? "true" : undefined}
+          onClick={() => onOpen(view)}
+        >
+          <span className="sb-glyph sb-answer-mark" aria-hidden="true">
+            {routed ? "→" : "↩"}
+          </span>
+          <span className="sb-lines">
+            <span className="sb-line">
+              <span className="sb-title">{ask}</span>
+              {ago.length > 0 ? <span className="sb-state">{ago}</span> : null}
+            </span>
+            <span className="sb-hint">{hint}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="sb-icon-button sb-dismiss"
+          aria-label={`Seen the answer to ${ask}`}
+          title="Seen it: take it off this list"
+          onClick={() => onDismiss(view)}
+        >
+          ×
+        </button>
+        <span className="sb-menu-spacer" aria-hidden="true" />
+      </div>
     </li>
   );
 }
@@ -3079,6 +3519,13 @@ function SwitchboardPage() {
 
   const waiting = useWaiting(settings.relaySections, keep, settings.stillWithYou);
   const { status, threads, summary, sections, senders } = waiting;
+  // The desk's answers to Ask the desk, and the box's list of asks. The desk's
+  // own Updates row is left out while it only repeats one of those answers.
+  const deskAnswers = useDeskAnswers();
+  const shownRows = useMemo(
+    () => withoutRepeatedDesk(waiting.rows, deskAnswers.repeatingDesk),
+    [waiting.rows, deskAnswers.repeatingDesk],
+  );
   // The count leaves out the open thread once it's read, like the rail badge,
   // when it's only listed because it's open. A read ask stays counted.
   const counts = useMemo(() => {
@@ -3086,8 +3533,8 @@ function SwitchboardPage() {
     const finished = new Set(waiting.summary.finishedThreadIds);
     const readNow =
       kept !== undefined && !hasUnread(kept, finished, seenStore.get()) ? kept.id : null;
-    return tally(countedRows(waiting.rows, readNow));
-  }, [waiting.rows, waiting.byId, waiting.summary.finishedThreadIds, keep]);
+    return tally(countedRows(shownRows, readNow));
+  }, [shownRows, waiting.byId, waiting.summary.finishedThreadIds, keep]);
   const now = useNow(30_000);
   const [asksOpen, setAsksOpen] = useState(() => readStorage("local", KEYS.asksOpen) !== "0");
 
@@ -3439,6 +3886,34 @@ function SwitchboardPage() {
     setAskOpen(false);
     openDesk();
   }, [openDesk]);
+  // An ask from Desk answers or the box: the thread it was routed to, or the
+  // desk, in the slide, and the answer counts as seen. Its row stays in place
+  // while that chat's open, like any row opened from Waiting.
+  const [keptAnswer, setKeptAnswer] = useState<{ key: string; target: string } | null>(null);
+  const openAnswer = useCallback(
+    (view: DeskAnswerView) => {
+      const target = answerTarget(view);
+      if (view.ask.state === "done") answerSeenStore.mark([view.ask.key]);
+      setAskOpen(false);
+      setKeptAnswer(view.unread ? { key: view.ask.key, target } : null);
+      openFromWaiting(target, rowsById.get(target)?.group ?? null);
+    },
+    [openFromWaiting, rowsById],
+  );
+  const dismissAnswer = useCallback((view: DeskAnswerView) => {
+    answerSeenStore.mark([view.ask.key]);
+    setKeptAnswer(null);
+  }, []);
+  useEffect(() => {
+    if (keptAnswer !== null && slideView !== keptAnswer.target) setKeptAnswer(null);
+  }, [keptAnswer, slideView]);
+  const listedAnswers = useMemo(
+    () =>
+      deskAnswers.views.filter(
+        (view) => view.unread || (keptAnswer !== null && view.ask.key === keptAnswer.key),
+      ),
+    [deskAnswers.views, keptAnswer],
+  );
   const closeSlide = useCallback(() => {
     setSlideOpen(false);
     setTrail([]);
@@ -3690,19 +4165,42 @@ function SwitchboardPage() {
         ? "No active threads."
         : "Nothing's open in a pane. Open a thread in a split, or pick All.";
 
-  const waitingCount = counts.asking + counts.replies;
+  const waitingCount = counts.asking + counts.replies + deskAnswers.unread.length;
   const waitingBody = (
     <div className="sb-rows">
       {status === "loading" ? (
         <div className="sb-empty">Loading threads</div>
-      ) : waiting.rows.length === 0 ? (
+      ) : shownRows.length === 0 && listedAnswers.length === 0 ? (
         <div className="sb-empty">Nothing's waiting on you.</div>
       ) : (
         <ul aria-label="Waiting on you">
-          {GROUP_ORDER.map((group) => {
-            const list = waiting.rows.filter((row) => row.group === group);
-            if (list.length === 0) return null;
-            return (
+          {GROUP_ORDER.flatMap((group) => {
+            const list = shownRows.filter((row) => row.group === group);
+            // The desk's answers to Ask the desk, after Asking you.
+            const answers =
+              group === "reply" && listedAnswers.length > 0 ? (
+                <li key="answers" className="sb-group" data-group="answer">
+                  <div className="sb-group-head" title="The desk's answers to what you sent with Ask the desk">
+                    <span>Desk answers</span>
+                    <span className="sb-group-count">{listedAnswers.length}</span>
+                  </div>
+                  <ul>
+                    {listedAnswers.map((view) => (
+                      <DeskAnswerRowView
+                        key={view.ask.key}
+                        view={view}
+                        now={now}
+                        selected={keptAnswer?.key === view.ask.key && slideView === answerTarget(view)}
+                        titleOf={titleOf}
+                        onOpen={openAnswer}
+                        onDismiss={dismissAnswer}
+                      />
+                    ))}
+                  </ul>
+                </li>
+              ) : null;
+            if (list.length === 0) return answers === null ? [] : [answers];
+            const element = (
               <li key={group} className="sb-group" data-group={group}>
                 <div className="sb-group-head">
                   <span>{GROUP_LABEL[group]}</span>
@@ -3732,6 +4230,7 @@ function SwitchboardPage() {
                 </ul>
               </li>
             );
+            return answers === null ? [element] : [answers, element];
           })}
         </ul>
       )}
@@ -3800,6 +4299,9 @@ function SwitchboardPage() {
                   setDraft={setDeskDraft}
                   onClose={closeAsk}
                   onOpenDesk={openDeskFromAsk}
+                  asks={deskAnswers.views.slice(0, BOX_ASK_LIMIT)}
+                  titleOf={titleOf}
+                  onOpenAsk={openAnswer}
                 />
               ) : null}
               <button
@@ -4115,15 +4617,33 @@ interface AskDeskPopupProps {
   setDraft: Dispatch<SetStateAction<DeskDraft>>;
   onClose(): void;
   onOpenDesk(): void;
+  /** Your last few asks, newest first, with where each has got to. */
+  asks: readonly DeskAnswerView[];
+  titleOf(threadId: string): string;
+  /** An ask: the thread it was routed to, or the desk, in the slide. */
+  onOpenAsk(view: DeskAnswerView): void;
 }
 
 /**
  * Ask the desk's popup (src/ask.ts): a small compose card under the button.
  * What you type goes to today's desk as your own message, queued if it's
  * busy, and you stay in the chat you were in. Paste or drop a screenshot to
- * attach it. Escape or a click outside closes it and keeps the draft.
+ * attach it. Escape or a click outside closes it and keeps the draft. Under
+ * it, your last few asks and where each has got to: queued, working, or the
+ * desk's answer in a line, or the thread it routed it to (src/deskanswers.ts).
  */
-function AskDeskPopup({ desk, projectId, anchor, draft, setDraft, onClose, onOpenDesk }: AskDeskPopupProps) {
+function AskDeskPopup({
+  desk,
+  projectId,
+  anchor,
+  draft,
+  setDraft,
+  onClose,
+  onOpenDesk,
+  asks,
+  titleOf,
+  onOpenAsk,
+}: AskDeskPopupProps) {
   const sdk = useSdk();
   const cardRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -4229,16 +4749,20 @@ function AskDeskPopup({ desk, projectId, anchor, draft, setDraft, onClose, onOpe
     setError(null);
     try {
       const attachments = draft.files.flatMap((item) => (item.attachment === null ? [] : [item.attachment]));
+      const at = Date.now();
+      // Marked as the box's, so the desk's events say which turn answered it.
       const result = await sdk.threads.send({
         threadId: desk.id,
         input: deskInput(draft.text, attachments),
         mode: "queue-if-active",
+        originPluginId: DESK_ASK_ORIGIN,
       });
-      const note = sentNote(result.delivery, desk.title);
-      toast.success(note.title, note.description === undefined ? undefined : { description: note.description });
+      sentAskStore.add({ deskId: desk.id, at, text: draft.text.trim(), delivery: result.delivery });
       dropPreviews(draft.files);
       setDraft(EMPTY_DESK_DRAFT);
-      onClose();
+      // It stays open, with the ask at the top of the list below, so you see
+      // it's gone and its answer when it lands. A click outside closes it.
+      textRef.current?.focus();
     } catch (reason) {
       setError(
         `It didn't send: ${reason instanceof Error ? reason.message : String(reason)}. Your text is still here.`,
@@ -4246,7 +4770,7 @@ function AskDeskPopup({ desk, projectId, anchor, draft, setDraft, onClose, onOpe
     } finally {
       setSending(false);
     }
-  }, [sending, draft, sdk, desk, setDraft, onClose]);
+  }, [sending, draft, sdk, desk, setDraft]);
 
   return (
     <div
@@ -4363,6 +4887,46 @@ function AskDeskPopup({ desk, projectId, anchor, draft, setDraft, onClose, onOpe
           {sending ? "Sending" : "Send"}
         </button>
       </div>
+      {asks.length > 0 ? (
+        <div className="sb-deskpop-asks">
+          <div className="sb-deskpop-asks-head">Your last asks</div>
+          <ul className="sb-deskpop-ask-list">
+            {asks.map((view) => {
+              const label = askLabel(view.ask.text);
+              const done = view.status === "answered" || view.status === "routed";
+              const second = done ? answerHint(view, titleOf) : null;
+              const where =
+                view.status === "routed" && view.answer?.routedTo
+                  ? `Open ${titleOf(view.answer.routedTo)}`
+                  : "Open the desk";
+              return (
+                <li key={view.ask.key}>
+                  <button
+                    type="button"
+                    className="sb-deskpop-ask"
+                    data-status={view.status}
+                    data-unread={view.unread ? "" : undefined}
+                    title={[`${where}`, `You asked: ${view.ask.text}`, view.answer?.paragraph ?? ""].filter(Boolean).join("\n\n")}
+                    aria-label={[askTime(view.ask.at), label, DESK_ASK_STATUS_LABEL[view.status], second ?? ""]
+                      .filter(Boolean)
+                      .join(", ")}
+                    onClick={() => onOpenAsk(view)}
+                  >
+                    <span className="sb-deskpop-ask-line">
+                      <span className="sb-ask-time">{askTime(view.ask.at)}</span>
+                      <span className="sb-ask-text">{label}</span>
+                      <span className="sb-state" data-status={`desk-${view.status}`}>
+                        {DESK_ASK_STATUS_LABEL[view.status]}
+                      </span>
+                    </span>
+                    {second !== null ? <span className="sb-deskpop-answer">{second}</span> : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

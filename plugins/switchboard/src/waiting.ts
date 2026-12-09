@@ -935,17 +935,20 @@ function plural(count: number, one: string, many: string): string {
 }
 
 /**
- * The rail badge: Asking you plus Updates; amber while anything's asking.
- * Still with you isn't counted: you've seen those, and a count that won't go
- * down until you reply would stop meaning anything.
+ * The rail badge: Asking you plus Updates, plus the desk's answers to what
+ * you sent with Ask the desk (src/deskanswers.ts); amber while anything's
+ * asking. Still with you isn't counted: you've seen those, and a count that
+ * won't go down until you reply would stop meaning anything.
  */
 export function badgeFor(
   counts: WaitingTally,
+  answers = 0,
 ): { count: number; tone: "warning" | "neutral"; label: string } | null {
-  const count = counts.asking + counts.replies;
+  const count = counts.asking + counts.replies + answers;
   if (count === 0) return null;
   const parts: string[] = [];
   if (counts.asking > 0) parts.push(plural(counts.asking, "thread asking you", "threads asking you"));
+  if (answers > 0) parts.push(plural(answers, "desk answer", "desk answers"));
   if (counts.replies > 0) parts.push(plural(counts.replies, "update", "updates"));
   return {
     count,

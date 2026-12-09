@@ -203,6 +203,12 @@ export const CSS = `
   opacity: 0;
   cursor: default;
 }
+/* Keeps × and the age on a row with no ⋯ menu in line with the rows that have one. */
+.sb-menu-spacer {
+  flex: none;
+  width: 1.5rem;
+  margin-right: 0.25rem;
+}
 .sb-row:hover .sb-menu,
 .sb-row:focus-within .sb-menu,
 .sb-menu[aria-expanded="true"],
@@ -628,6 +634,89 @@ export const CSS = `
 .sb-deskpop .sb-deskpop-attach {
   border: 1px solid var(--border);
   font-size: 1.125rem;
+}
+
+/* Ask the desk's last few asks, under the box. */
+.sb-deskpop-asks {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 -0.75rem -0.625rem;
+  padding: 0.5rem 0.375rem 0.375rem;
+  border-top: 1px solid var(--border);
+}
+.sb-deskpop-asks-head {
+  padding: 0 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.sb-deskpop-ask-list {
+  display: grid;
+  gap: 0.0625rem;
+  max-height: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.sb-deskpop-ask {
+  display: grid;
+  gap: 0.0625rem;
+  width: 100%;
+  padding: 0.25rem 0.375rem;
+  border: 0;
+  border-radius: calc(var(--radius, 0.5rem) * 0.75);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: default;
+}
+.sb-deskpop-ask:hover {
+  background: var(--accent);
+}
+.sb-deskpop-ask:focus-visible {
+  outline: 2px solid var(--ring, var(--primary));
+  outline-offset: -2px;
+}
+.sb-deskpop-ask-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.sb-deskpop-answer {
+  overflow: hidden;
+  padding-left: 2.875rem;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An answer you haven't looked at yet. */
+.sb-deskpop-ask[data-unread] .sb-ask-text {
+  font-weight: 600;
+}
+.sb-deskpop-ask[data-unread] .sb-deskpop-answer {
+  color: var(--foreground, inherit);
+}
+.sb-state[data-status="desk-answered"],
+.sb-state[data-status="desk-routed"] {
+  color: var(--primary);
+}
+.sb-state[data-status="desk-working"] {
+  color: var(--foreground, var(--ink));
+}
+.sb-state[data-status="desk-stopped"] {
+  color: var(--destructive, #c0392b);
+}
+/* Desk answers in Waiting: the mark where a thread's status glyph would be. */
+.sb-answer-mark {
+  color: var(--primary);
+  font-size: 0.8125rem;
+  line-height: 1;
 }
 
 /* The usage gauge on the right of the title bar. */

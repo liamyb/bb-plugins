@@ -6,7 +6,8 @@ and clicking a row slides bb's own chat open in place so you can read and reply 
 the view. A Waiting view gathers every thread that's waiting on you, in every section, and the
 rail icon counts the ones asking you or with an update. An Ask the desk button opens a small
 box for a request to today's front desk, which starts on it while you stay in the chat you're
-in, and the + beside it starts a blank chat on your project checkout. The title
+in. The desk's answer comes back to you in that box and under Desk answers in Waiting, so it
+isn't lost once you've moved on. The + beside it starts a blank chat on your project checkout. The title
 bar shows how much of your plan's session and week you've used. In the small window, bb's side
 panel slides out beside the list rather than covering it, links to other threads open in
 the slide, and a Commit button at the top of the slide commits the chat's checkout when it has
@@ -68,6 +69,15 @@ thread that needs a look, from bb's own state, with no agent turns:
   doesn't count, since it's for whoever the draft goes to, and nor does one that only might
   need you ("If it still fails, reload the window"). The second line says "Needs your answer",
   "Waiting for your go-ahead" or "Needs you to do something".
+- **Desk answers:** each request you sent with Ask the desk (below) that the desk has finished
+  and you haven't seen. The first line is what you asked, and the second is the desk's answer
+  in a line, or "Routed to <thread>" when it passed the ask to the thread that owns it. Click
+  the row and that thread opens in the slide, or the desk when it answered itself, and the row
+  goes. It also goes once you've read the desk, or the thread it was routed to, after the
+  answer landed, wherever you read it, and × takes it off without opening anything. Seeing
+  the answer in the Ask the desk box doesn't clear it, since a line in a box is easy to glance
+  past. While the desk's latest reply is one of these answers, the desk doesn't also show in
+  Updates.
 - **Updates:** a thread with a finished turn you haven't read that asks you nothing, where at least one of those
   turns was yours: you sent the message, a child reported back, or another thread handed it on
   while working for you. A thread is working for you when it's in one of the `relaySections`
@@ -116,8 +126,8 @@ put-away ask, the seen mark, the hold and, if × marked it read, bb's read state
 title opens the thread. Once the thread finishes another turn, Waiting judges it afresh and it
 leaves the list, unless your × is still what's keeping it out: an ask repeated word for word, or
 a reworded still-owed line, stays in Put away, and ↩ then clears the dismissal. An ask you
-dismissed before Put away existed shows there too while it's hidden. The count beside Waiting and the rail badge always match the Asking you and Updates
-groups.
+dismissed before Put away existed shows there too while it's hidden. The count beside Waiting
+and the rail badge always match the Asking you, Desk answers and Updates groups.
 
 **What "haven't read" means.** bb's own unread state, plus one case bb can't see: bb marks any
 thread showing in a split pane read the moment it finishes, focused or not. So each window's
@@ -146,8 +156,8 @@ instead of a second row; a line the desk wrote twice shows once; and an ask the 
 itself and is waiting on you for (`"waiting"`) shows Asking you until it's closed. It's
 re-read every minute while the view shows.
 
-**The rail badge.** Switchboard's rail icon shows the number of threads asking you plus
-updates, amber while any is asking, with the breakdown in its tooltip. It's worked out in every
+**The rail badge.** Switchboard's rail icon shows the number of threads asking you plus desk
+answers and updates, amber while any is asking, with the breakdown in its tooltip. It's worked out in every
 window from the same rules, so it's there whether or not the page is open. `railBadge` turns
 it off.
 
@@ -286,6 +296,22 @@ picks it up when it finishes, rather than being added to whatever it's doing. Pa
 screenshot (or use the + in the box) to attach it. Escape or a click outside closes the box and
 keeps what you'd typed. "Open the desk" in the box opens the desk thread in the slide instead,
 as the button used to.
+
+The box stays open after you send, with an empty text field for the next ask, and lists your
+last five asks under "Your last asks": the time you sent each, what you asked, and where it's
+got to. Queued means the desk was busy and hasn't picked it up yet, Working that it's on it,
+Answered that it replied itself (with its answer in a line underneath), Routed that it passed
+the ask to the thread that owns it (with that thread's name underneath), and Stopped that its
+turn was cancelled or failed. Click an ask to open the thread it went to, or the desk, in the
+slide. An ask whose answer you haven't seen yet is in bold, and the same answers show under
+Desk answers in Waiting (above). Asks are kept for 48 hours.
+
+Switchboard knows which of the desk's messages came from this box because it sends them with
+an `originPluginId` of `switchboard`, which bb records on the turn. It finds the desk's answer
+in the reply to that turn: the first sentence of the reply, past any "Still waiting on you…"
+lines, lists and tables, or, when the turn ran `bb thread tell` or `bb thread spawn`, the
+thread it handed the ask to (the one the reply names first, if it names one). Nothing is
+changed on the desk's side: the desk works as it always has.
 
 Today's desk is the pinned thread in the `frontDesk` section (the newest pin if there's more
 than one, or with none pinned the section's newest thread), worked out when you send, so it
