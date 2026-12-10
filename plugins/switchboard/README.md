@@ -72,9 +72,11 @@ thread that needs a look, from bb's own state, with no agent turns:
 - **Desk answers:** each request you sent with Ask the desk (below) that the desk has finished
   and you haven't seen. The first line is what you asked, and the second is the desk's answer
   in a line, or "Routed to <thread>" when it passed the ask to the thread that owns it. Click
-  the row and that thread opens in the slide, or the desk when it answered itself, and the row
-  goes. It also goes once you've read the desk, or the thread it was routed to, after the
-  answer landed, wherever you read it, and × takes it off without opening anything. Seeing
+  the row and the desk opens in the slide, scrolled to what you asked and its answer, and the
+  row goes. That works on yesterday's desk too, once the morning run has archived it. When the
+  desk routed the ask, its answer there links on to the thread that owns it. The row also goes
+  once you've read the desk, or the thread it was routed to, after the answer landed, wherever
+  you read it (yesterday's desk included), and × takes it off without opening anything. Seeing
   the answer in the Ask the desk box doesn't clear it, since a line in a box is easy to glance
   past. While the desk's latest reply is one of these answers, the desk doesn't also show in
   Updates.
@@ -302,8 +304,8 @@ last five asks under "Your last asks": the time you sent each, what you asked, a
 got to. Queued means the desk was busy and hasn't picked it up yet, Working that it's on it,
 Answered that it replied itself (with its answer in a line underneath), Routed that it passed
 the ask to the thread that owns it (with that thread's name underneath), and Stopped that its
-turn was cancelled or failed. Click an ask to open the thread it went to, or the desk, in the
-slide. An ask whose answer you haven't seen yet is in bold, and the same answers show under
+turn was cancelled or failed. Click an ask to open the desk in the slide at that ask and its
+answer. An ask whose answer you haven't seen yet is in bold, and the same answers show under
 Desk answers in Waiting (above). Asks are kept for 48 hours.
 
 Switchboard knows which of the desk's messages came from this box because it sends them with
@@ -406,8 +408,7 @@ in Settings.
 
 ## Tests
 
-`npm test` runs `src/panes.test.ts`, `src/current.test.ts`, `src/waiting.test.ts`,
-`src/usage.test.ts`, `src/slideout.test.ts`, `src/panelfiles.test.ts` and `src/commit.test.ts`
-on Node's own test runner (Node 23.6 or later). The pane, list, Waiting, desk, usage,
-slide-out, panel-files and commit rules are pure; `app.tsx` and `server.ts` are the bb glue.
+`npm test` runs every `src/*.test.ts` (the pane, list, Waiting, asks, desk, desk answers, reveal,
+usage, slide-out, panel-files, browser and commit rules) on Node's own test runner (Node 23.6
+or later). Those rules are pure; `app.tsx` and `server.ts` are the bb glue.
 `npm run typecheck` needs `npm install` first.

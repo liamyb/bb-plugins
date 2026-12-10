@@ -207,6 +207,11 @@ export interface DeskAsk {
   state: DeskAskState;
   /** The finished turn that answered it, while it's done. */
   turn: { startSeq: number; endSeq: number; endAt: number } | null;
+  /**
+   * The desk's event that logged the ask, where it sits in the desk's chat,
+   * so opening it can show the ask and its answer. Null before the log has it.
+   */
+  seq: number | null;
 }
 
 /** An ask's state from the desk's turns, following bb's retries of a failed turn. */
@@ -255,6 +260,7 @@ export function deskAsks(
         at: request.at,
         text: request.texts[0] ?? "",
         texts: request.texts,
+        seq: request.seq,
         ...stateOf(log, request),
         claimed: new Set(),
         matched: false,
@@ -286,6 +292,7 @@ export function deskAsks(
       text: ask.text,
       state: ask.delivery === "queued" ? "queued" : "working",
       turn: null,
+      seq: null,
     });
   }
   for (const { texts: _texts, claimed: _claimed, matched: _matched, ...ask } of fromLogs) out.push(ask);
@@ -558,4 +565,13 @@ export function readAfter(facts: ReadFacts | undefined, at: number): boolean {
   if (facts.seenAt !== undefined && facts.seenAt >= since) return true;
   if (facts.finishedInPane || facts.lastReadAt === null) return false;
   return facts.lastReadAt >= at || (facts.lastReadAt >= since && !facts.isUnread);
+}
+
+/**
+ * bb's unread flag for a thread that isn't in the sidebar's list (an archived
+ * desk, say), which `threads.get` returns without one: something's happened
+ * since it was last read.
+ */
+export function unreadFrom(lastReadAt: number | null, latestAttentionAt: number | null): boolean {
+  return latestAttentionAt !== null && (lastReadAt === null || latestAttentionAt > lastReadAt);
 }

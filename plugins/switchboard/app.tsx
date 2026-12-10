@@ -119,6 +119,7 @@ import {
   parseSentAsks,
   replyOf,
   startReply,
+  unreadFrom,
   type DeskAnswer,
   type DeskAsk,
   type DeskAskStatus,
@@ -127,6 +128,7 @@ import {
   type SentAsk,
 } from "./src/deskanswers";
 import { browserTarget, type BrowserTarget } from "./src/browser";
+import { revealOf, sameReveal, withReveal, withoutReveal, type RevealTarget } from "./src/reveal";
 import {
   ASK_STATUS_LABEL,
   GROUP_LABEL,
@@ -524,12 +526,15 @@ const chainStore = (() => {
 interface SenderInfo {
   title: string;
   sectionId: string | null;
+  /** When you last read it, and when it last had something for you (ms). */
+  lastReadAt: number | null;
+  latestAttentionAt: number | null;
 }
 
 /**
  * Threads that started a turn but aren't in the sidebar's active list (an
- * archived front desk, say): read once each, for their title and section.
- * Null when bb doesn't have it.
+ * archived front desk, say): read once each, for their title, section and
+ * read state. Null when bb doesn't have it.
  */
 const senderStore = (() => {
   const entries = new Map<string, SenderInfo | null>();
@@ -560,9 +565,12 @@ const senderStore = (() => {
               (typeof thread.title === "string" && thread.title) ||
               (typeof thread.titleFallback === "string" && thread.titleFallback) ||
               threadId;
+            const time = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
             entries.set(threadId, {
               title,
               sectionId: typeof thread.sectionId === "string" ? thread.sectionId : null,
+              lastReadAt: time(thread.lastReadAt),
+              latestAttentionAt: time(thread.latestAttentionAt),
             });
           },
           () => entries.set(threadId, null),
@@ -1239,21 +1247,36 @@ function useDeskAnswers(): DeskAnswers {
 
   // Read since an answer landed: opened from Switchboard (the seen map), or
   // read in bb, unless that was in a pane you weren't looking at (readAfter).
+  // A desk the sidebar no longer lists (yesterday's, archived by the morning
+  // run) is read from bb once, so answers you'd read don't come back unread.
+  const senders = useSyncExternalStore(senderStore.subscribe, senderStore.get);
   const finished = useMemo(() => new Set(summary.finishedThreadIds), [summary.finishedThreadIds]);
   const readSince = useCallback(
     (threadId: string, at: number) => {
       const thread = byId.get(threadId);
+      if (thread === undefined) {
+        const sender = senders.get(threadId);
+        return readAfter(
+          {
+            seenAt: seen[threadId],
+            lastReadAt: sender?.lastReadAt ?? null,
+            isUnread: sender ? unreadFrom(sender.lastReadAt, sender.latestAttentionAt) : true,
+            finishedInPane: false,
+          },
+          at,
+        );
+      }
       return readAfter(
         {
           seenAt: seen[threadId],
-          lastReadAt: thread?.lastReadAt ?? null,
-          isUnread: thread?.isUnread ?? true,
+          lastReadAt: thread.lastReadAt ?? null,
+          isUnread: thread.isUnread ?? true,
           finishedInPane: finished.has(threadId),
         },
         at,
       );
     },
-    [seen, byId, finished],
+    [seen, byId, senders, finished],
   );
 
   // The replies the box shows, and those of answers not looked at yet.
@@ -1266,8 +1289,11 @@ function useDeskAnswers(): DeskAnswers {
     });
   }, [sdk, asks, answerSeen, readSince]);
 
-  const titleOf = useCallback((threadId: string) => byId.get(threadId)?.displayTitle ?? null, [byId]);
-  return useMemo(() => {
+  const titleOf = useCallback(
+    (threadId: string) => byId.get(threadId)?.displayTitle ?? senders.get(threadId)?.title ?? null,
+    [byId, senders],
+  );
+  const result = useMemo(() => {
     const views = asks.map((ask): DeskAnswerView => {
       const reply = replies.get(ask.key);
       const answer = ask.state === "done" && reply !== undefined ? deskAnswer(reply, titleOf) : null;
@@ -1282,6 +1308,22 @@ function useDeskAnswers(): DeskAnswers {
     const repeatingDesk = deskId !== null && latestTurnAnswersAsk(logs.get(deskId)) ? deskId : null;
     return { views, unread: views.filter((view) => view.unread), repeatingDesk };
   }, [asks, replies, titleOf, answerSeen, readSince, deskId, logs]);
+
+  // The desks and owners the answers name that the sidebar doesn't list.
+  const unlisted = useMemo(() => {
+    const ids = new Set<string>();
+    for (const view of result.views) {
+      for (const id of [view.ask.deskId, view.answer?.routedTo ?? null]) {
+        if (id !== null && !byId.has(id)) ids.add(id);
+      }
+    }
+    return [...ids].sort().join(",");
+  }, [result.views, byId]);
+  useEffect(() => {
+    if (unlisted.length === 0) return;
+    for (const id of unlisted.split(",")) senderStore.ensure(sdk, id);
+  }, [sdk, unlisted]);
+  return result;
 }
 
 /** Waiting's rows less the desk's Updates or FYI row, when that only repeats an answer listed under Desk answers. */
@@ -2305,9 +2347,13 @@ function answerHint(view: DeskAnswerView, titleOf: (threadId: string) => string)
   return view.answer?.line ?? "Reading the answer…";
 }
 
-/** Where opening an ask goes: the thread it was routed to, otherwise the desk. */
-function answerTarget(view: DeskAnswerView): string {
-  return view.status === "routed" && view.answer?.routedTo ? view.answer.routedTo : view.ask.deskId;
+/**
+ * Where opening an ask goes: the desk, at the ask and its answer (see
+ * reveal.ts). A routed ask's answer there links on to the thread it went to.
+ */
+function answerTarget(view: DeskAnswerView): { threadId: string; reveal: RevealTarget | null } {
+  const threadId = view.ask.deskId;
+  return { threadId, reveal: view.ask.seq === null ? null : { threadId, seq: view.ask.seq } };
 }
 
 interface DeskAnswerRowProps {
@@ -3886,20 +3932,50 @@ function SwitchboardPage() {
     setAskOpen(false);
     openDesk();
   }, [openDesk]);
-  // An ask from Desk answers or the box: the thread it was routed to, or the
-  // desk, in the slide, and the answer counts as seen. Its row stays in place
-  // while that chat's open, like any row opened from Waiting.
+  // An ask from Desk answers or the box: the desk in the slide, scrolled to
+  // the ask and its answer, and the answer counts as seen. Its row stays in
+  // place while that chat's open, like any row opened from Waiting.
   const [keptAnswer, setKeptAnswer] = useState<{ key: string; target: string } | null>(null);
+  // The message to show once the desk's chat is drawn (`want`), and the one
+  // shown, kept on the page's history entry until the slide moves on. Each
+  // click is a new request, so a second click on the same answer scrolls back.
+  // The entry keeps its state through a reload, so one left from before is
+  // picked up here and cleared like any other (bb opens a message on the
+  // thread's own page, so a reveal on this one is Switchboard's).
+  const [reveal, setReveal] = useState<{ want: RevealTarget | null; shown: RevealTarget | null }>(() => ({
+    want: null,
+    shown: revealOf(window.history.state),
+  }));
   const openAnswer = useCallback(
     (view: DeskAnswerView) => {
-      const target = answerTarget(view);
+      const { threadId, reveal: target } = answerTarget(view);
       if (view.ask.state === "done") answerSeenStore.mark([view.ask.key]);
       setAskOpen(false);
-      setKeptAnswer(view.unread ? { key: view.ask.key, target } : null);
-      openFromWaiting(target, rowsById.get(target)?.group ?? null);
+      setKeptAnswer(view.unread ? { key: view.ask.key, target: threadId } : null);
+      setReveal((before) => ({ ...before, want: target }));
+      openFromWaiting(threadId, rowsById.get(threadId)?.group ?? null);
     },
     [openFromWaiting, rowsById],
   );
+  useEffect(() => {
+    const { want } = reveal;
+    if (want === null || chatHeld) return;
+    if (slideView !== want.threadId) {
+      // The slide closed or moved on before the chat was drawn.
+      setReveal((before) => (before.want === want ? { ...before, want: null } : before));
+      return;
+    }
+    revealInSlide(want);
+    setReveal((before) => (before.want === want ? { want: null, shown: want } : before));
+  }, [reveal, slideView, chatHeld]);
+  useEffect(() => {
+    const { shown } = reveal;
+    if (shown === null || slideView === shown.threadId) return;
+    // The slide closed or moved to another chat: opening the desk again
+    // later shouldn't jump back to this answer.
+    clearReveal(shown);
+    setReveal((before) => (before.shown === shown ? { ...before, shown: null } : before));
+  }, [reveal, slideView]);
   const dismissAnswer = useCallback((view: DeskAnswerView) => {
     answerSeenStore.mark([view.ask.key]);
     setKeptAnswer(null);
@@ -4190,7 +4266,7 @@ function SwitchboardPage() {
                         key={view.ask.key}
                         view={view}
                         now={now}
-                        selected={keptAnswer?.key === view.ask.key && slideView === answerTarget(view)}
+                        selected={keptAnswer?.key === view.ask.key && slideView === answerTarget(view).threadId}
                         titleOf={titleOf}
                         onOpen={openAnswer}
                         onDismiss={dismissAnswer}
@@ -4390,7 +4466,11 @@ function SwitchboardPage() {
           </button>
           <span className="sb-slide-title">
             {selection?.kind === "thread" ? (
-              <ThreadTitle threadId={selection.id} />
+              byId.has(selection.id) ? (
+                <ThreadTitle threadId={selection.id} />
+              ) : (
+                <UnlistedThreadTitle threadId={selection.id} />
+              )
             ) : selection?.kind === "new" ? (
               "New chat"
             ) : null}
@@ -5209,6 +5289,46 @@ function toggleSwitchboard(): void {
   } else if (live.threadId !== null) {
     navigate.toThread(live.threadId);
   }
+}
+
+/**
+ * The title of a thread the sidebar doesn't list (yesterday's desk, archived,
+ * say), which bb's own title leaves blank.
+ */
+function UnlistedThreadTitle({ threadId }: { threadId: string }) {
+  const sdk = useSdk();
+  useEffect(() => {
+    senderStore.ensure(sdk, threadId);
+  }, [sdk, threadId]);
+  const senders = useSyncExternalStore(senderStore.subscribe, senderStore.get);
+  const title = senders.get(threadId)?.title;
+  return title ? <>{title}</> : <ThreadTitle threadId={threadId} />;
+}
+
+/** A fresh key for the history entry, so bb's router sees each change as new. */
+function revealKey(): string {
+  return `sb${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Puts `state` on the current history entry and has bb's router read it (see reveal.ts). */
+function applyHistoryState(state: Record<string, unknown>): void {
+  window.history.replaceState(state, "");
+  window.dispatchEvent(new PopStateEvent("popstate", { state }));
+}
+
+/** Scrolls the slide's chat to a message (see reveal.ts). */
+function revealInSlide(target: RevealTarget): void {
+  debugLog("reveal", target);
+  applyHistoryState(withReveal(window.history.state, target, revealKey()));
+}
+
+/** Takes Switchboard's reveal off the page's history entry, if it's still there. */
+function clearReveal(target: RevealTarget): void {
+  if (!sameReveal(revealOf(window.history.state), target)) return;
+  const state = withoutReveal(window.history.state, revealKey());
+  if (state === null) return;
+  debugLog("clear reveal", target);
+  applyHistoryState(state);
 }
 
 export default definePluginApp((app) => {

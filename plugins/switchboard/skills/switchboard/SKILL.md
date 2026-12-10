@@ -86,7 +86,7 @@ thread:
     reading that matches the thread's current one, so a new turn's stale ask doesn't flash
     amber while it's re-read; a failed read is retried after 10s.
 - **Working:** busy, by the same rule as the Panes view.
-- **Desk answers (0.2.15):** not from `buildWaiting`. Each ask sent from the Ask the desk box
+- **Desk answers (0.2.15; opening at the exchange 0.2.16):** not from `buildWaiting`. Each ask sent from the Ask the desk box
   that the desk has finished and the user hasn't seen, from `useDeskAnswers` (see "Desk
   answers" below). Rendered after Asking you, `data-group="answer"`, ↩ for answered and → for
   routed.
@@ -263,10 +263,27 @@ the answer. A thread per ask was turned down; he agreed to these two instead. Pu
   (`readAfter`): the seen-store time at or after the turn's end (less 5s), or bb's `lastReadAt`
   after it (or up to 5s before it while nothing newer is unread), unless the thread finished in
   an unfocused pane. A later desk turn doesn't bring a read answer back. Seeing it in the box
-  doesn't count, on purpose.
-- **Opening.** A Desk answers row or a box ask opens the routed thread, else the desk, through
-  `openFromWaiting`, and marks the answer seen; the row keeps its place while that thread is
-  the slide's chat (`keptAnswer`).
+  doesn't count, on purpose. A desk or routed thread the sidebar doesn't list (yesterday's
+  desk, archived by the 06:00 run) is read once through `threads.get` into `senderStore`, its
+  `isUnread` from `unreadFrom` (`latestAttentionAt` after `lastReadAt`). Before 0.2.16 such a
+  thread counted as never read, so yesterday's read answers came back after the archive.
+- **Opening (0.2.16).** A Desk answers row or a box ask opens the desk (`answerTarget`), routed
+  or not, through `openFromWaiting`, marks the answer seen, and scrolls the desk's chat to the
+  ask. Liam's ask on 10 Dec: the click should land on the exchange, not the end of the chat.
+  `DeskAsk.seq` is the ask's `client/turn/requested` seq (null for a sent ask the log doesn't
+  have yet, which opens the desk as before). `src/reveal.ts` puts `usr.searchMessageSeq` and
+  `usr.searchThreadId` on the page's history entry under a new `key` and the app dispatches a
+  popstate, so bb's timeline reads them (the names suggest bb's search sets them); the address
+  doesn't change. `navigate.toThread(id, { messageSeq })`, in SDK 0.6.252 but not 0.6.104,
+  scrolls in place only when the route or the caller's thread pane already shows the thread,
+  so from Switchboard's page it would navigate away. The reveal waits
+  until the slide shows the desk and its chat is drawn (`chatHeld` false), and is taken off
+  (`clearReveal`) once the slide closes or moves to another chat, so opening the desk later
+  doesn't jump back. History state survives a reload, so one left on the entry is picked up on
+  mount and cleared the same way. Before 0.2.16 a routed ask opened the routed thread. The row
+  keeps its place while the desk is the slide's chat (`keptAnswer`).
+- **The slide's title.** bb's `ThreadTitle` is blank for a thread the sidebar doesn't list, so
+  `UnlistedThreadTitle` shows `senderStore`'s title instead ("Front desk, 9 Dec").
 - **The box.** "Your last asks" (`.sb-deskpop-asks`) lists the newest five, each a button
   with the time, `askLabel` (the first line, a quote mark dropped, a lone URL shown as "<host>
   link"), the status and the answer or route underneath; unread ones are bold.

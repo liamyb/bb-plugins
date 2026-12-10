@@ -24,6 +24,7 @@ import {
   plainText,
   replyOf,
   startReply,
+  unreadFrom,
   type DeskAsk,
   type DeskLog,
 } from "./deskanswers.ts";
@@ -108,6 +109,7 @@ test("only the box's asks are listed, newest first, each with where it's got to"
       deskId: DESK,
       at: T + 299_000,
       text: "Can someone look at the landing page?",
+      seq: 31,
       state: "working",
       turn: null,
     },
@@ -116,6 +118,7 @@ test("only the box's asks are listed, newest first, each with where it's got to"
       deskId: DESK,
       at: T,
       text: "What's the link for the teaser deck?",
+      seq: 10,
       state: "done",
       turn: { startSeq: 11, endSeq: 20, endAt: T + 60_000 },
     },
@@ -153,11 +156,17 @@ test("an ask the box just sent shows before the desk's log has it, and once only
       ["creq_a", "done"],
     ],
   );
-  // With no log yet, a sent one is working and a queued one queued.
+  // With no log yet, a sent one is working and a queued one queued, with no
+  // place in the desk's chat to open at.
   assert.deepEqual(
-    deskAsks(new Map(), sent, T + 400_000).map((ask) => ask.state),
-    ["queued", "working"],
+    deskAsks(new Map(), sent, T + 400_000).map((ask) => [ask.state, ask.seq]),
+    [
+      ["queued", null],
+      ["working", null],
+    ],
   );
+  // Once the log has it, the ask opens at the event that logged it.
+  assert.equal(asks.find((ask) => ask.key === "creq_a")?.seq, 10);
 });
 
 test("a sent ask whose text bb changed still matches its request by time", () => {
@@ -306,6 +315,7 @@ const doneAsk: DeskAsk = {
   text: "Ask",
   state: "done",
   turn: { startSeq: 11, endSeq: 20, endAt: T + 60_000 },
+  seq: 10,
 };
 
 test("an answer needs a look until it's opened, put away, or the desk or its thread is read since", () => {
@@ -335,6 +345,19 @@ test("a read after the answer counts, even once a later turn is unread", () => {
   // Opened from Switchboard with this answer in, whatever bb says.
   assert.equal(readAfter({ ...facts, seenAt: at, finishedInPane: true }, at), true);
   assert.equal(readAfter({ ...facts, seenAt: at - 60_000 }, at), false);
+});
+
+test("an archived desk's unread flag comes from when it was read and when it last had news", () => {
+  const at = T + 60_000;
+  assert.equal(unreadFrom(at + 30_000, at), false);
+  assert.equal(unreadFrom(at, at + 30_000), true);
+  assert.equal(unreadFrom(null, at), true);
+  assert.equal(unreadFrom(null, null), false);
+  assert.equal(unreadFrom(at, null), false);
+  // Yesterday's desk, read at four after its last answer at eleven, then
+  // archived: its answers stay read.
+  const read = { seenAt: undefined, lastReadAt: at + 5 * 3_600_000, finishedInPane: false };
+  assert.equal(readAfter({ ...read, isUnread: unreadFrom(read.lastReadAt, at + 17_000) }, at), true);
 });
 
 test("status words: answered or routed once done", () => {
